@@ -1,0 +1,146 @@
+# EFFE — Poker Analysis & Study Software
+
+EFFE è un software desktop di **studio e analisi per Texas Hold'em No-Limit**.
+Funziona **completamente in locale e offline**: nessuna intelligenza artificiale, nessuna API
+esterna, nessun cloud, nessun abbonamento. Ogni risultato è deterministico oppure una simulazione
+Monte Carlo riproducibile tramite seed.
+
+> EFFE è uno strumento di studio. Non fornisce suggerimenti automatici durante partite online e
+> non si integra con le poker room. La cattura schermo è manuale e pensata per simulatori,
+> immagini registrate e ambienti autorizzati: rispetta sempre i regolamenti della piattaforma.
+
+## Download (Windows)
+
+* **Release**: scarica `EFFE.exe` dalla pagina *Releases* del repository.
+* **Build automatica**: ogni push su `main` esegue test e build su Windows (GitHub Actions →
+  *Test & Build Windows* → artifact `EFFE-windows`).
+
+`EFFE.exe` è un singolo file: non richiede installazione né Python. I dati utente vengono salvati in
+`%APPDATA%\EFFE` (database SQLite, range, profili di calibrazione, template).
+
+> Windows SmartScreen può avvisare perché l'eseguibile non è firmato digitalmente:
+> *Ulteriori informazioni → Esegui comunque*.
+
+## Funzionalità
+
+| Modulo | Cosa fa |
+|---|---|
+| **01 Hand Analyzer** | Selettore grafico delle 52 carte, 2 hole cards + 5 community, validazione e duplicati, migliore combinazione di 5 carte, categoria (High Card … Royal Flush), kicker, valore e motivazione, texture del board e nuts attuali. |
+| **02 Probability Engine** | Equity, win/tie/lose contro 1–8 avversari (mano precisa, range pesato o random). Enumerazione **esatta** quando gestibile, altrimenti **Monte Carlo** con iterazioni, seed e margine d'errore al 95%. Outs, probabilità di miglioramento esatte, confronto con la regola del 2/4. |
+| **03 Odds Calculator** | Pot odds, equity richiesta, EV, SPR, stack effettivo, implied e reverse implied odds, conversione chips ↔ BB. |
+| **04 Range Lab** | Matrice 13×13 interattiva, range pesati, notazione standard (`22+, ATs+, KTs-K7s, AQo:50%`), copertura, confronto tra range, range per posizione (UTG, MP, CO, BTN, SB, BB), import/export JSON. |
+| **05 Session Analytics** | SQLite locale: sessioni, mani, board, posizioni, stack, risultati. Statistiche (mani, profitto, mani vinte, BB/100, per posizione e per tipologia), grafico cumulativo, storico filtrabile. I dati reali, simulati e di studio sono distinti e non vengono mai inventati valori mancanti. |
+| **06 Computer Vision** | Cattura schermo (MSS) o immagine da file, calibrazione degli slot trascinando rettangoli, riconoscimento con template matching OpenCV (nessuna AI), confidence e margine, correzione manuale, apprendimento di nuovi set di template dal tuo tavolo. |
+
+Interfaccia: finestra compatta 360×620, senza bordi, trascinabile, ridimensionabile, sempre in
+primo piano (disattivabile), tema chiaro/scuro/sistema, navigazione a schede; posizione, dimensione
+e preferenze vengono ricordate. I calcoli pesanti girano in un `QThread` separato e sono annullabili.
+
+## Esecuzione da sorgente
+
+Requisiti: Python 3.12 (testato anche con 3.14).
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+pip install -r requirements-dev.txt
+python main.py
+```
+
+## Test
+
+```bash
+python -m pytest -q                 # suite completa (161 test)
+python -m pytest -q -m "not slow"   # salta le verifiche esaustive (~20 s in meno)
+```
+
+Su sistemi senza display impostare `QT_QPA_PLATFORM=offscreen` per i test GUI.
+
+Verifiche indipendenti incluse:
+
+* **Evaluator**: enumerazione di tutte le 2.598.960 mani da 5 carte → frequenze da manuale
+  (1.302.540 High Card … 40 Straight Flush, di cui 4 Royal) e 7.462 classi distinte; confronto con
+  un evaluator di riferimento ingenuo e separato (`tests/reference_evaluator.py`) su migliaia di
+  mani casuali da 7 carte.
+* **Equity**: l'enumerazione esatta coincide con un brute force basato sull'evaluator di
+  riferimento; AsAh vs KdKc preflop = 81,06% win / 0,38% tie su 1.712.304 board (valori pubblicati
+  di PokerStove/Equilab); Monte Carlo entro il margine statistico dichiarato.
+* **Odds**: formule verificate con casi numerici e punti di break-even.
+* **SQLite**: persistenza tra connessioni, vincoli, cascate, filtri.
+* **Vision**: riconoscimento di tutte e 52 le carte, carte scalate, slot vuoti, apprendimento di un
+  set di template con stile diverso.
+
+## Build dell'eseguibile Windows
+
+```bash
+pip install -r requirements-dev.txt
+pyinstaller EFFE.spec --noconfirm --clean     # → dist/EFFE.exe
+```
+
+`tools/make_icon.py` rigenera l'icona, `tools/make_templates.py` il set di template predefinito.
+
+## Uso rapido
+
+1. **Mano**: clicca sugli slot per scegliere le carte (clic destro per svuotare) oppure scrivi
+   `AsKd Qh7c2d` nell'inserimento rapido.
+2. **Equity**: aggiungi avversari come *Random*, *Mano* o *Range* (es. `QQ+, AKs`) e scegli
+   *Auto*, *Esatto* o *Monte Carlo*. Il risultato indica sempre se è **ESATTO** o una **STIMA**.
+3. **Odds**: inserisci pot e call; *Usa ultima equity calcolata* importa l'equity appena calcolata.
+4. **Range**: scegli la posizione, dipingi la matrice (peso con lo slider), confronta con un'altra
+   posizione, esporta in JSON o invia il range alla pagina Equity.
+5. **Sessioni**: crea una sessione (origine reale/simulata/studio), registra mani, consulta storico
+   e statistiche.
+6. **Vision**: *Cattura* o *Apri immagine* → crea un profilo → *Disegna slot* per ogni carta →
+   *Riconosci carte*. Per un tavolo reale: correggi manualmente le carte e premi *Impara template*
+   finché il set non copre il mazzo; da lì il riconoscimento è automatico per quel layout.
+
+### Nota sulla Computer Vision
+
+Il set di template **predefinito** è generato da EFFE (`vision/synthetic.py`) e riconosce le carte
+disegnate in quello stile (usato nei test). Ogni client di poker disegna le carte in modo diverso:
+per uno specifico tavolo occorre creare un set di template con *Impara template*. Le coordinate
+degli slot sono relative all'immagine, quindi il profilo resta valido se la finestra cambia scala
+mantenendo le proporzioni.
+
+## Architettura
+
+```
+EFFE/
+├── main.py                    entry point
+├── core/                      logica matematica pura (nessuna dipendenza da Qt/OpenCV)
+│   ├── cards.py  deck.py      carte (int 0–51), parsing, validazione, mazzo con seed
+│   ├── evaluator.py           valutatore 5–7 carte a bitmask + analisi descrittiva
+│   ├── monte_carlo.py         specifiche giocatori, campionamento, Monte Carlo
+│   ├── equity.py              enumerazione esatta + selezione automatica del metodo
+│   ├── outs.py                outs e probabilità esatte di miglioramento
+│   ├── odds.py                pot odds, EV, SPR, implied/reverse implied
+│   ├── ranges.py              matrice 169, range pesati, notazione, JSON, preset posizioni
+│   └── board_analyzer.py      texture del board, nuts
+├── vision/                    OpenCV/MSS: cattura, calibrazione, template matching
+├── database/                  SQLite (schema versionato) e modelli
+├── analytics/                 storico mani, sessioni, report
+├── app/                       GUI PySide6 (window, navigation, theme, pages/, components/)
+├── tests/                     pytest (core, analytics, vision, GUI offscreen)
+└── assets/                    icone SVG, icona dell'app
+```
+
+`core` è utilizzabile da solo, ad esempio:
+
+```python
+from core.cards import parse_cards
+from core.equity import calculate_equity
+from core.ranges import Range
+
+r = calculate_equity(tuple(parse_cards("AsKs")), [Range.parse("QQ+, AKo")],
+                     board=parse_cards("Kh 7d 2c"))
+print(r.method_label(), r.hero.equity)
+```
+
+## Limiti noti
+
+* L'enumerazione esatta preflop testa-a-testa richiede ~12 s in Python puro: in modalità *Auto*
+  si usa Monte Carlo (100.000 simulazioni ≈ 1,5 s); *Esatto* resta disponibile manualmente.
+* I range preimpostati per posizione sono indicativi (non output di solver) e modificabili.
+* Il riconoscimento carte richiede un set di template per ogni stile grafico di tavolo.
+* La finestra è senza bordi nativi: lo snap di Windows funziona trascinando dalla barra del titolo,
+  il ridimensionamento dai bordi o dall'angolo in basso a destra.

@@ -1,0 +1,6 @@
+# EFFE runtime
+PySide6-Essentials>=6.7
+opencv-python-headless>=4.9
+mss>=9.0
+numpy>=1.26
+pyqtgraph>=0.13.7
