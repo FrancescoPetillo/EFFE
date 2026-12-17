@@ -43,14 +43,14 @@ Requisiti: Python 3.12 (testato anche con 3.14).
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c constraints.txt   # versioni bloccate, come in CI
 python main.py
 ```
 
 ## Test
 
 ```bash
-python -m pytest -q                 # suite completa (161 test)
+python -m pytest -q                 # suite completa (189 test)
 python -m pytest -q -m "not slow"   # salta le verifiche esaustive (~20 s in meno)
 ```
 
@@ -73,7 +73,7 @@ Verifiche indipendenti incluse:
 ## Build dell'eseguibile Windows
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -c constraints.txt
 pyinstaller EFFE.spec --noconfirm --clean     # → dist/EFFE.exe
 ```
 
@@ -110,6 +110,7 @@ EFFE/
 ├── core/                      logica matematica pura (nessuna dipendenza da Qt/OpenCV)
 │   ├── cards.py  deck.py      carte (int 0–51), parsing, validazione, mazzo con seed
 │   ├── evaluator.py           valutatore 5–7 carte a bitmask + analisi descrittiva
+│   ├── fast_eval.py           valutatore vettoriale NumPy (stessi punteggi) per l'enumerazione esatta
 │   ├── monte_carlo.py         specifiche giocatori, campionamento, Monte Carlo
 │   ├── equity.py              enumerazione esatta + selezione automatica del metodo
 │   ├── outs.py                outs e probabilità esatte di miglioramento
@@ -138,8 +139,8 @@ print(r.method_label(), r.hero.equity)
 
 ## Limiti noti
 
-* L'enumerazione esatta preflop testa-a-testa richiede ~12 s in Python puro: in modalità *Auto*
-  si usa Monte Carlo (100.000 simulazioni ≈ 1,5 s); *Esatto* resta disponibile manualmente.
+* L'enumerazione esatta preflop testa-a-testa (1,7 milioni di board) richiede ~3 s con il valutatore
+  vettoriale NumPy; in modalità *Auto* si usa Monte Carlo (100.000 simulazioni ≈ 1,5 s); *Esatto* resta disponibile manualmente.
 * I range preimpostati per posizione sono indicativi (non output di solver) e modificabili.
 * Il riconoscimento carte richiede un set di template per ogni stile grafico di tavolo.
 * La finestra è senza bordi nativi: lo snap di Windows funziona trascinando dalla barra del titolo,

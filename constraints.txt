@@ -1,0 +1,11 @@
+# Pinned versions for reproducible builds (CI and release).
+# Install with:  pip install -r requirements-dev.txt -c constraints.txt
+PySide6-Essentials==6.12.1
+shiboken6==6.12.1
+opencv-python-headless==5.1.0.95
+mss==10.2.0
+numpy==2.5.5
+pyqtgraph==0.14.0
+pytest==9.2.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

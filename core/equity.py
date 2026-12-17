@@ -13,8 +13,12 @@ from itertools import combinations, product
 from math import comb
 from typing import Sequence
 
+import numpy as np
+
 from .cards import FULL_DECK, CardError
 from .evaluator import evaluate
+from .fast_eval import combination_indices, evaluate_many
+from .ranges import Range
 from .monte_carlo import (
     EquityCancelled, EquityResult, PlayerResult, PlayerSpec, ProgressFn, StopFn,
     accumulate_outcome, build_candidates, run_monte_carlo, spec_label, validate_setup,
@@ -27,6 +31,26 @@ __all__ = [
 
 # Maximum number of hand evaluations accepted for exact enumeration in "auto".
 DEFAULT_EXACT_LIMIT = 600_000
+
+# Assignments with at least this many board run-outs are scored with the
+# vectorised evaluator (core.fast_eval); smaller ones use the plain loop.
+VECTOR_MIN_RUNOUTS = 200
+# Rows scored per NumPy batch: bounds memory and sets cancel/progress granularity.
+VECTOR_CHUNK = 65_536
+
+
+def _accumulate_vector(scores: np.ndarray, weight: float, win: list[float], tie: list[float],
+                       eq: list[float]) -> None:
+    """Vectorised :func:`accumulate_outcome` over columns of ``scores`` (players × run-outs)."""
+    is_best = scores == scores.max(axis=0)
+    n_best = is_best.sum(axis=0)
+    single = n_best == 1
+    share = 1.0 / n_best
+    for i in range(scores.shape[0]):
+        row = is_best[i]
+        win[i] += weight * int(np.count_nonzero(row & single))
+        tie[i] += weight * int(np.count_nonzero(row & ~single))
+        eq[i] += weight * float(share[row].sum())
 
 
 def estimate_exact_work(specs: Sequence[PlayerSpec], board: Sequence[int] = (),
@@ -63,7 +87,10 @@ def enumerate_exact(specs: Sequence[PlayerSpec], board: Sequence[int] = (), dead
     n_assign = 1
     for c in cands:
         n_assign *= len(c)
-    est_total = max(1, n_assign * comb(max(len(base_deck) - 2 * n, 0), need))
+    # Fixed hands are already excluded from base_deck: only range/random players
+    # remove two further cards per assignment.
+    variable = sum(1 for s in specs if s is None or isinstance(s, Range))
+    est_total = max(1, n_assign * comb(max(len(base_deck) - 2 * variable, 0), need))
     step = max(1, min(20_000, est_total // 200))
 
     for assignment in product(*cands):
@@ -81,6 +108,26 @@ def enumerate_exact(specs: Sequence[PlayerSpec], board: Sequence[int] = (), dead
             continue
         holes = [combo for combo, _ in assignment]
         deck = [c for c in base_deck if c not in used]
+        n_runouts = comb(len(deck), need)
+        if n_runouts >= VECTOR_MIN_RUNOUTS:
+            deck_arr = np.asarray(deck, dtype=np.int16)
+            idx = combination_indices(len(deck), need)
+            fixed = [np.asarray((h[0], h[1], *board_t), dtype=np.int16) for h in holes]
+            for start in range(0, n_runouts, VECTOR_CHUNK):
+                runouts = deck_arr[idx[start:start + VECTOR_CHUNK]]
+                rows = len(runouts)
+                scores = np.empty((n, rows), dtype=np.int32)
+                for i, f in enumerate(fixed):
+                    hands = np.concatenate([np.broadcast_to(f, (rows, len(f))), runouts], axis=1)
+                    scores[i] = evaluate_many(hands)
+                _accumulate_vector(scores, weight, win, tie, eq)
+                total_w += weight * rows
+                scenarios += rows
+                if should_stop and should_stop():
+                    raise EquityCancelled()
+                if progress:
+                    progress(min(scenarios / est_total, 0.99))
+            continue
         for runout in combinations(deck, need):
             full = board_t + runout
             scores = [evaluate((h[0], h[1], *full)) for h in holes]
