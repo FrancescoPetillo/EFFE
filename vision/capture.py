@@ -12,11 +12,18 @@ import cv2
 import numpy as np
 
 
+def _mss():
+    import mss
+
+    factory = getattr(mss, "MSS", None) or mss.mss  # mss >= 10 renamed the factory
+    return factory()
+
+
 def list_monitors() -> list[dict]:
     """Monitors as reported by MSS (index 0 = all monitors combined)."""
     import mss
 
-    with mss.mss() as sct:
+    with _mss() as sct:
         return [dict(m) for m in sct.monitors]
 
 
@@ -28,7 +35,7 @@ def grab_screen(monitor: int = 1, region: dict | None = None) -> np.ndarray:
     """
     import mss
 
-    with mss.mss() as sct:
+    with _mss() as sct:
         target = region or sct.monitors[monitor]
         shot = sct.grab(target)
         img = np.asarray(shot)[:, :, :3]  # BGRA -> BGR

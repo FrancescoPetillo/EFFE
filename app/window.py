@@ -1,0 +1,254 @@
+"""EFFE main window: compact, frameless, draggable, resizable, always-on-top."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QByteArray, QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt
+from PySide6.QtWidgets import (
+    QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QSizeGrip, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget,
+)
+
+from app.navigation import TABS, NavBar
+from app.pages.analyzer import AnalyzerPage
+from app.pages.equity import EquityPage
+from app.pages.odds import OddsPage
+from app.pages.ranges import RangesPage
+from app.pages.sessions import SessionsPage
+from app.pages.settings import SettingsPage
+from app.pages.vision import VisionPage
+from app.state import AppContext
+from app.theme import ThemeManager, clear_icon_cache, icon
+
+DEFAULT_SIZE = QSize(360, 620)
+EDGE = 6
+
+
+class TitleBar(QWidget):
+    def __init__(self, window: "MainWindow") -> None:
+        super().__init__(window)
+        self.win = window
+        self.setObjectName("TitleBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(40)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 4, 6, 4)
+        lay.setSpacing(2)
+        self.back = self._btn("back", "Indietro", window.go_back)
+        self.back.hide()
+        lay.addWidget(self.back)
+        name = QLabel("EFFE")
+        name.setObjectName("AppName")
+        lay.addWidget(name)
+        lay.addStretch(1)
+        self.pin = self._btn("pin", "Sempre in primo piano", None)
+        self.pin.setCheckable(True)
+        self.pin.toggled.connect(window.set_on_top)
+        self.theme = self._btn("sun", "Tema chiaro/scuro", window.toggle_theme)
+        self.settings = self._btn("settings", "Impostazioni", window.open_settings)
+        self.minimize = self._btn("minimize", "Riduci a icona", window.showMinimized)
+        self.close = self._btn("close", "Chiudi", window.close)
+        for b in (self.pin, self.theme, self.settings, self.minimize, self.close):
+            lay.addWidget(b)
+
+    def _btn(self, ic: str, tip: str, slot) -> QToolButton:
+        b = QToolButton()
+        b.setObjectName("TitleButton")
+        b.setProperty("icon_name", ic)
+        b.setIcon(icon(ic, size=16))
+        b.setIconSize(QSize(16, 16))
+        b.setToolTip(tip)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        if slot:
+            b.clicked.connect(slot)
+        return b
+
+    def refresh_icons(self) -> None:
+        dark = ThemeManager.current().name == "dark"
+        self.theme.setProperty("icon_name", "sun" if dark else "moon")
+        for b in (self.back, self.pin, self.theme, self.settings, self.minimize, self.close):
+            b.setIcon(icon(b.property("icon_name"), size=16))
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        if e.button() == Qt.MouseButton.LeftButton:
+            handle = self.win.windowHandle()
+            if handle is not None and handle.startSystemMove():
+                return
+            self._drag = e.globalPosition().toPoint() - self.win.frameGeometry().topLeft()
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        drag = getattr(self, "_drag", None)
+        if drag is not None and e.buttons() & Qt.MouseButton.LeftButton:
+            self.win.move(e.globalPosition().toPoint() - drag)
+
+    def mouseReleaseEvent(self, _e) -> None:  # noqa: N802
+        self._drag = None
+
+    def mouseDoubleClickEvent(self, _e) -> None:  # noqa: N802
+        self.win.resize(DEFAULT_SIZE)
+
+
+class MainWindow(QWidget):
+    def __init__(self, ctx: AppContext) -> None:
+        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        self.ctx = ctx
+        self.setWindowTitle("EFFE")
+        self.setObjectName("Root")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setMinimumSize(320, 480)
+        self.setMouseTracking(True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(1, 1, 1, 1)
+        root.setSpacing(0)
+        self.title = TitleBar(self)
+        root.addWidget(self.title)
+
+        self.stack = QStackedWidget()
+        self.pages = [AnalyzerPage(ctx), EquityPage(ctx), OddsPage(ctx), RangesPage(ctx),
+                      SessionsPage(ctx), VisionPage(ctx)]
+        for p in self.pages:
+            self.stack.addWidget(p)
+        self.settings_page = SettingsPage(ctx)
+        self.stack.addWidget(self.settings_page)
+        root.addWidget(self.stack, 1)
+
+        self.nav = NavBar()
+        root.addWidget(self.nav)
+        grip_row = QHBoxLayout()
+        grip_row.setContentsMargins(0, 0, 0, 0)
+        grip_row.addStretch(1)
+        self.grip = QSizeGrip(self)
+        self.grip.setFixedSize(12, 12)
+        grip_row.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
+        root.addLayout(grip_row)
+        root.setStretch(root.count() - 1, 0)
+
+        self.nav.selected.connect(self.show_page)
+        self.settings_page.theme_selected.connect(self.apply_theme)
+        self.settings_page.on_top_toggled.connect(self.set_on_top)
+        ctx.send_range_to_equity.connect(lambda _t: self.show_page(1))
+
+        self._restore()
+
+    # ------------------------------------------------------------ pages
+    def show_page(self, index: int) -> None:
+        if index < 0 or index >= self.stack.count():
+            return
+        target = self.stack.widget(index)
+        self.stack.setCurrentWidget(target)
+        self.nav.set_current(index if index < len(TABS) else -1)
+        self.title.back.setVisible(target is self.settings_page)
+        if index < len(TABS):
+            self.ctx.set("last_page", index)
+        self._fade(target)
+
+    def _fade(self, w: QWidget) -> None:
+        eff = QGraphicsOpacityEffect(w)
+        w.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity", w)
+        anim.setDuration(140)
+        anim.setStartValue(0.35)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        anim.finished.connect(lambda: w.setGraphicsEffect(None))
+        anim.start()
+
+    def open_settings(self) -> None:
+        if self.stack.currentWidget() is self.settings_page:
+            self.go_back()
+        else:
+            self.show_page(self.stack.indexOf(self.settings_page))
+
+    def go_back(self) -> None:
+        self.show_page(self.ctx.get("last_page", 0))
+
+    # ------------------------------------------------------------ theme
+    def apply_theme(self, mode: str) -> None:
+        self.ctx.set("theme", mode)
+        clear_icon_cache()
+        ThemeManager.apply(QApplication.instance(), mode)
+        self.title.refresh_icons()
+        self.nav.refresh_icons()
+        for w in self.findChildren(QWidget):
+            w.update()
+        sessions = self.pages[4]
+        if sessions.plot is not None:
+            sessions.refresh_stats()
+        self.ctx.theme_changed.emit(mode)
+
+    def toggle_theme(self) -> None:
+        mode = "light" if ThemeManager.current().name == "dark" else "dark"
+        self.settings_page.theme.set_index(1 if mode == "light" else 2)
+        self.apply_theme(mode)
+
+    # ------------------------------------------------------------ window
+    def set_on_top(self, on: bool) -> None:
+        self.ctx.set("always_on_top", on)
+        for w in (self.title.pin, self.settings_page.on_top):
+            w.blockSignals(True)
+            w.setChecked(on)
+            w.blockSignals(False)
+        if bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint) != on:
+            visible = self.isVisible()
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
+            if visible:
+                self.show()
+
+    def _restore(self) -> None:
+        geo = self.ctx.settings.value("geometry")
+        if isinstance(geo, QByteArray) and not geo.isEmpty():
+            self.restoreGeometry(geo)
+        else:
+            self.resize(DEFAULT_SIZE)
+            scr = QApplication.primaryScreen()
+            if scr:
+                g = scr.availableGeometry()
+                self.move(g.right() - DEFAULT_SIZE.width() - 40, g.top() + 60)
+        self.set_on_top(self.ctx.get("always_on_top", True))
+        self.title.refresh_icons()
+        self.show_page(self.ctx.get("last_page", 0))
+
+    def closeEvent(self, e) -> None:  # noqa: N802
+        self.ctx.settings.setValue("geometry", self.saveGeometry())
+        for p in self.pages:
+            for runner in getattr(p, "runner", None), getattr(p, "outs_runner", None):
+                if runner is not None and runner.running:
+                    runner.cancel()
+                    runner.wait(3000)
+        self.ctx.settings.sync()
+        super().closeEvent(e)
+
+    # frameless edge resizing
+    def _edges(self, pos: QPoint) -> Qt.Edge:
+        edges = Qt.Edge(0)
+        if pos.x() <= EDGE:
+            edges |= Qt.Edge.LeftEdge
+        if pos.x() >= self.width() - EDGE:
+            edges |= Qt.Edge.RightEdge
+        if pos.y() >= self.height() - EDGE:
+            edges |= Qt.Edge.BottomEdge
+        if pos.y() <= 3:
+            edges |= Qt.Edge.TopEdge
+        return edges
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802
+        edges = self._edges(e.position().toPoint())
+        if edges and e.button() == Qt.MouseButton.LeftButton and self.windowHandle():
+            self.windowHandle().startSystemResize(edges)
+            return
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802
+        edges = self._edges(e.position().toPoint())
+        L, R, B, T = Qt.Edge.LeftEdge, Qt.Edge.RightEdge, Qt.Edge.BottomEdge, Qt.Edge.TopEdge
+        if edges in (L | B, R | T):
+            self.setCursor(Qt.CursorShape.SizeBDiagCursor)
+        elif edges in (R | B, L | T):
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        elif edges & (L | R):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        elif edges & (B | T):
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+        else:
+            self.unsetCursor()
+        super().mouseMoveEvent(e)
