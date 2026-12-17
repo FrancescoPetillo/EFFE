@@ -5,12 +5,12 @@ from __future__ import annotations
 from typing import Callable, Iterable
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from app.theme import ThemeManager
+from app.theme import ThemeManager, display_family
 from core.cards import RANKS, SUIT_SYMBOLS, SUITS, card_str
 
 UsedFn = Callable[[], Iterable[int]]
@@ -74,38 +74,67 @@ class CardSlot(QWidget):
         p = ThemeManager.current()
         qp = QPainter(self)
         qp.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        radius = min(r.width(), r.height()) * 0.14
+        r = QRectF(self.rect()).adjusted(1.5, 1, -1.5, -3.5)
+        radius = min(r.width(), r.height()) * 0.16
         if self._card is None:
-            pen = QPen(QColor(p.text2))
+            dark = p.name == "dark"
+            tint = QColor(0, 0, 0, 60) if dark else QColor(p.accent)
+            if not dark:
+                tint.setAlpha(28)
+            edge = QColor(255, 255, 255, 120) if dark else QColor(p.accent)
+            if not dark:
+                edge.setAlpha(150)
+            qp.setPen(Qt.PenStyle.NoPen)
+            qp.setBrush(tint)
+            qp.drawRoundedRect(r, radius, radius)
+            pen = QPen(edge)
             pen.setStyle(Qt.PenStyle.DashLine)
-            pen.setWidthF(1.2)
+            pen.setWidthF(1.3)
             qp.setPen(pen)
             qp.setBrush(Qt.BrushStyle.NoBrush)
-            qp.drawRoundedRect(r, radius, radius)
-            f = QFont(self.font())
-            f.setPointSizeF(max(7.0, r.height() * 0.13))
+            qp.drawRoundedRect(r.adjusted(1, 1, -1, -1), radius, radius)
+            f = QFont(display_family())
+            f.setWeight(QFont.Weight.Black)
+            f.setPointSizeF(max(7.0, r.height() * 0.15))
             qp.setFont(f)
+            qp.setPen(QColor(255, 255, 255, 170) if dark else edge)
             qp.drawText(r, Qt.AlignmentFlag.AlignCenter, self.caption or "+")
         else:
-            border = QColor(self.highlight) if self.highlight else QColor(p.border)
-            qp.setPen(QPen(border, 2.0 if self.highlight else 1.0))
-            qp.setBrush(QColor(p.card_face))
+            # shadow
+            qp.setPen(Qt.PenStyle.NoPen)
+            qp.setBrush(QColor(0, 0, 30, 90))
+            qp.drawRoundedRect(r.translated(0, 2.5), radius, radius)
+            # face
+            face = QLinearGradient(r.topLeft(), r.bottomLeft())
+            base = QColor(p.card_face)
+            face.setColorAt(0.0, base)
+            face.setColorAt(1.0, base.darker(110))
+            border = QColor(self.highlight) if self.highlight else QColor(0, 0, 0, 60)
+            qp.setPen(QPen(border, 2.4 if self.highlight else 1.0))
+            qp.setBrush(face)
             qp.drawRoundedRect(r, radius, radius)
+            # gloss
+            gloss = QRectF(r.x() + 2, r.y() + 2, r.width() - 4, r.height() * 0.38)
+            gg = QLinearGradient(gloss.topLeft(), gloss.bottomLeft())
+            gg.setColorAt(0.0, QColor(255, 255, 255, 170))
+            gg.setColorAt(1.0, QColor(255, 255, 255, 0))
+            qp.setPen(Qt.PenStyle.NoPen)
+            qp.setBrush(gg)
+            qp.drawRoundedRect(gloss, radius * 0.8, radius * 0.8)
             color = QColor(_suit_color(self._card))
             qp.setPen(color)
             rank = RANKS[self._card >> 2]
             rank = "10" if rank == "T" else rank
-            f = QFont(self.font())
-            f.setBold(True)
-            f.setPointSizeF(r.height() * 0.26)
+            f = QFont(display_family())
+            f.setWeight(QFont.Weight.Black)
+            f.setPointSizeF(r.height() * 0.25)
             qp.setFont(f)
-            top = QRectF(r.x(), r.y() + r.height() * 0.06, r.width(), r.height() * 0.48)
+            top = QRectF(r.x(), r.y() + r.height() * 0.05, r.width(), r.height() * 0.48)
             qp.drawText(top, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, rank)
-            f.setBold(False)
-            f.setPointSizeF(r.height() * 0.30)
+            f.setWeight(QFont.Weight.Normal)
+            f.setPointSizeF(r.height() * 0.31)
             qp.setFont(f)
-            bottom = QRectF(r.x(), r.y() + r.height() * 0.50, r.width(), r.height() * 0.46)
+            bottom = QRectF(r.x(), r.y() + r.height() * 0.49, r.width(), r.height() * 0.47)
             qp.drawText(bottom, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                         SUIT_SYMBOLS[SUITS[self._card & 3]])
         qp.end()
@@ -120,12 +149,17 @@ class CardPicker(QDialog):
         p = ThemeManager.current()
         self.setObjectName("Picker")
         self.setStyleSheet(
-            f"QDialog#Picker {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; }}"
-            f"QPushButton[kind='pick'] {{ background: {p.card_face}; border: 1px solid {p.border};"
-            f" border-radius: 5px; padding: 0px; font-weight: 600; font-size: 9pt; }}"
-            f"QPushButton[kind='pick']:hover {{ border: 2px solid {p.accent}; }}"
-            f"QPushButton[kind='pick']:disabled {{ background: {p.surface2}; color: {p.text2}; border: none; }}"
-            f"QPushButton[kind='pick'][current='true'] {{ border: 2px solid {p.accent}; }}")
+            f"QDialog#Picker {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p.bg_top},"
+            f" stop:1 {p.bg_bottom}); border: 1px solid {p.glass_edge}; border-radius: 14px; }}"
+            f"QPushButton[kind='pick'] {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+            f" stop:0 #ffffff, stop:1 #e6e9f2); border: 1px solid rgba(0,0,0,0.25);"
+            f" border-bottom: 3px solid rgba(0,0,0,0.30); border-radius: 6px; padding: 0px;"
+            f" font-weight: 800; font-size: 9pt; }}"
+            f"QPushButton[kind='pick']:hover {{ border: 2px solid {p.warning}; border-bottom: 3px solid {p.warning}; }}"
+            f"QPushButton[kind='pick']:pressed {{ border-bottom: 1px solid rgba(0,0,0,0.30); padding-top: 2px; }}"
+            f"QPushButton[kind='pick']:disabled {{ background: rgba(0,0,0,0.25); color: rgba(255,255,255,0.35);"
+            f" border: none; }}"
+            f"QPushButton[kind='pick'][current='true'] {{ border: 2px solid {p.warning}; }}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
@@ -136,7 +170,7 @@ class CardPicker(QDialog):
                 card = RANKS.index(rank) * 4 + SUITS.index(suit)
                 b = QPushButton(f"{rank if rank != 'T' else '10'}\n{SUIT_SYMBOLS[suit]}")
                 b.setProperty("kind", "pick")
-                b.setFixedSize(24, 34)
+                b.setFixedSize(24, 36)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.setToolTip(card_str(card))
                 if card in used:
@@ -150,7 +184,7 @@ class CardPicker(QDialog):
         lay.addLayout(grid)
         bottom = QHBoxLayout()
         hint = QLabel("Le carte già usate sono disattivate")
-        hint.setProperty("role", "muted")
+        hint.setStyleSheet("color: rgba(255,255,255,0.85); font-size: 8.5pt;")
         bottom.addWidget(hint)
         bottom.addStretch(1)
         clear = QPushButton("Svuota")

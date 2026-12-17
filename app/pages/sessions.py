@@ -431,7 +431,7 @@ class SessionsPage(ScrollPage):
             self.plot.setMenuEnabled(False)
             self.plot.hideButtons()
             self.plot_holder.addWidget(self.plot)
-        self.plot.setBackground(p.surface)
+        self.plot.setBackground(None)
         self.plot.clear()
         for ax in ("left", "bottom"):
             self.plot.getAxis(ax).setPen(p.text2)

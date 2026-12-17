@@ -25,8 +25,8 @@ class NavBar(QWidget):
         self.setObjectName("NavBar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 6)
-        lay.setSpacing(0)
+        lay.setContentsMargins(6, 5, 6, 6)
+        lay.setSpacing(2)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons: list[QToolButton] = []

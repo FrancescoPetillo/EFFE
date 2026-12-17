@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt
+from PySide6.QtCore import QByteArray, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import (
     QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QSizeGrip, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
+from app.components.common import GameTitle
 from app.navigation import TABS, NavBar
 from app.pages.analyzer import AnalyzerPage
 from app.pages.equity import EquityPage
@@ -21,6 +23,7 @@ from app.theme import ThemeManager, clear_icon_cache, icon
 
 DEFAULT_SIZE = QSize(360, 620)
 EDGE = 6
+RADIUS = 22.0
 
 
 class TitleBar(QWidget):
@@ -29,14 +32,14 @@ class TitleBar(QWidget):
         self.win = window
         self.setObjectName("TitleBar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedHeight(40)
+        self.setFixedHeight(46)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 4, 6, 4)
+        lay.setContentsMargins(12, 6, 8, 2)
         lay.setSpacing(2)
         self.back = self._btn("back", "Indietro", window.go_back)
         self.back.hide()
         lay.addWidget(self.back)
-        name = QLabel("EFFE")
+        name = GameTitle("EFFE", 16)
         name.setObjectName("AppName")
         lay.addWidget(name)
         lay.addStretch(1)
@@ -54,7 +57,7 @@ class TitleBar(QWidget):
         b = QToolButton()
         b.setObjectName("TitleButton")
         b.setProperty("icon_name", ic)
-        b.setIcon(icon(ic, size=16))
+        b.setIcon(icon(ic, ThemeManager.current().on_bg, size=16))
         b.setIconSize(QSize(16, 16))
         b.setToolTip(tip)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -66,7 +69,7 @@ class TitleBar(QWidget):
         dark = ThemeManager.current().name == "dark"
         self.theme.setProperty("icon_name", "sun" if dark else "moon")
         for b in (self.back, self.pin, self.theme, self.settings, self.minimize, self.close):
-            b.setIcon(icon(b.property("icon_name"), size=16))
+            b.setIcon(icon(b.property("icon_name"), ThemeManager.current().on_bg, size=16))
 
     def mousePressEvent(self, e) -> None:  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
@@ -93,12 +96,12 @@ class MainWindow(QWidget):
         self.ctx = ctx
         self.setWindowTitle("EFFE")
         self.setObjectName("Root")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setMinimumSize(320, 480)
         self.setMouseTracking(True)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(1, 1, 1, 1)
+        root.setContentsMargins(2, 2, 2, 2)
         root.setSpacing(0)
         self.title = TitleBar(self)
         root.addWidget(self.title)
@@ -113,7 +116,10 @@ class MainWindow(QWidget):
         root.addWidget(self.stack, 1)
 
         self.nav = NavBar()
-        root.addWidget(self.nav)
+        nav_row = QHBoxLayout()
+        nav_row.setContentsMargins(10, 6, 10, 0)
+        nav_row.addWidget(self.nav)
+        root.addLayout(nav_row)
         grip_row = QHBoxLayout()
         grip_row.setContentsMargins(0, 0, 0, 0)
         grip_row.addStretch(1)
@@ -169,6 +175,7 @@ class MainWindow(QWidget):
         ThemeManager.apply(QApplication.instance(), mode)
         self.title.refresh_icons()
         self.nav.refresh_icons()
+        self.update()
         for w in self.findChildren(QWidget):
             w.update()
         sessions = self.pages[4]
@@ -217,6 +224,43 @@ class MainWindow(QWidget):
                     runner.wait(3000)
         self.ctx.settings.sync()
         super().closeEvent(e)
+
+    # ------------------------------------------------------------ background
+    def paintEvent(self, _e) -> None:  # noqa: N802
+        p = ThemeManager.current()
+        qp = QPainter(self)
+        qp.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        shape = QPainterPath()
+        shape.addRoundedRect(r, RADIUS, RADIUS)
+        qp.setClipPath(shape)
+        g = QLinearGradient(r.topLeft(), r.bottomRight())
+        g.setColorAt(0.0, QColor(p.bg_top))
+        g.setColorAt(0.55, QColor(p.bg))
+        g.setColorAt(1.0, QColor(p.bg_bottom))
+        qp.fillRect(r, g)
+        for cx, cy, rad, col, alpha in ((0.05, 0.02, 0.75, p.glow1, 70), (1.0, 0.55, 0.7, p.glow2, 60),
+                                        (0.2, 1.0, 0.6, p.glow1, 40)):
+            c = QPointF(r.width() * cx, r.height() * cy)
+            radius = max(r.width(), r.height()) * rad * 0.6
+            rg = QRadialGradient(c, radius)
+            col1 = QColor(col)
+            col1.setAlpha(alpha)
+            col2 = QColor(col)
+            col2.setAlpha(0)
+            rg.setColorAt(0.0, col1)
+            rg.setColorAt(1.0, col2)
+            qp.fillRect(r, rg)
+        # glossy top sheen
+        sheen = QLinearGradient(r.topLeft(), QPointF(r.x(), r.y() + 90))
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 45))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        qp.fillRect(QRectF(r.x(), r.y(), r.width(), 90), sheen)
+        qp.setClipping(False)
+        qp.setBrush(Qt.BrushStyle.NoBrush)
+        qp.setPen(QPen(QColor(255, 255, 255, 70), 1))
+        qp.drawPath(shape)
+        qp.end()
 
     # frameless edge resizing
     def _edges(self, pos: QPoint) -> Qt.Edge:

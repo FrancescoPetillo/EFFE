@@ -40,22 +40,43 @@ class Palette:
     grid_pair: str
     grid_suited: str
     grid_off: str
+    # "game" look: window gradient, glows, frosted glass layers
+    bg_top: str = "#2a3a8f"
+    bg_bottom: str = "#120e33"
+    glow1: str = "#3ad1ff"
+    glow2: str = "#c04dff"
+    glass_top: str = "rgba(255,255,255,0.15)"
+    glass_bottom: str = "rgba(255,255,255,0.06)"
+    glass_edge: str = "rgba(255,255,255,0.20)"
+    glass_shade: str = "rgba(0,0,0,0.35)"
+    input_bg: str = "rgba(6,8,40,0.45)"
+    nav_bg: str = "rgba(20,24,80,0.72)"
+    section: str = "#ffd76a"
+    on_bg: str = "#ffffff"
+    title_top: str = "#fff6b0"
+    title_bottom: str = "#ffb700"
+    title_stroke: str = "#2a1660"
 
 
 DARK = Palette(
-    name="dark", bg="#1c1c1e", surface="#2c2c2e", surface2="#3a3a3c", border="#3d3d41",
-    text="#f5f5f7", text2="#98989f", accent="#0a84ff", accent_text="#ffffff",
-    success="#30d158", danger="#ff453a", warning="#ffd60a",
-    card_face="#f5f5f7", card_red="#e0302a", card_black="#1c1c1e",
-    grid_empty="#2c2c2e", grid_pair="#34343a", grid_suited="#303036", grid_off="#2a2a2f",
+    name="dark", bg="#1a1f55", surface="#262d6b", surface2="#323a85", border="#4a54a8",
+    text="#ffffff", text2="#aab4ee", accent="#2fb4ff", accent_text="#ffffff",
+    success="#5ee04a", danger="#ff4d5e", warning="#ffc93c",
+    card_face="#fffdf7", card_red="#e5243b", card_black="#1d1f3a",
+    grid_empty="#2a3278", grid_pair="#3a43a0", grid_suited="#313a8c", grid_off="#29316f",
 )
 
 LIGHT = Palette(
-    name="light", bg="#f2f2f7", surface="#ffffff", surface2="#e5e5ea", border="#d8d8de",
-    text="#1c1c1e", text2="#6e6e73", accent="#007aff", accent_text="#ffffff",
-    success="#28a745", danger="#ff3b30", warning="#c69200",
-    card_face="#ffffff", card_red="#d70015", card_black="#1c1c1e",
-    grid_empty="#ffffff", grid_pair="#ececf1", grid_suited="#f4f4f8", grid_off="#fafafc",
+    name="light", bg="#3aa0f0", surface="#ffffff", surface2="#e4eeff", border="#c5d6f5",
+    text="#14204a", text2="#5a6690", accent="#1e8fff", accent_text="#ffffff",
+    success="#2fb51f", danger="#f03a4b", warning="#f5a300",
+    card_face="#ffffff", card_red="#d70f2b", card_black="#14204a",
+    grid_empty="#ffffff", grid_pair="#dfe9ff", grid_suited="#eef4ff", grid_off="#f7faff",
+    bg_top="#72dcff", bg_bottom="#3150d8", glow1="#ffffff", glow2="#ff8ae2",
+    glass_top="rgba(255,255,255,0.94)", glass_bottom="rgba(240,246,255,0.84)",
+    glass_edge="rgba(255,255,255,0.95)", glass_shade="rgba(20,40,120,0.30)",
+    input_bg="rgba(255,255,255,0.96)", nav_bg="rgba(255,255,255,0.86)", section="#2a5bd7",
+    title_stroke="#1b2f86",
 )
 
 
@@ -67,73 +88,125 @@ def font_family() -> str:
     return "Inter"
 
 
+def display_family() -> str:
+    """Heavier display face for titles and numbers."""
+    if sys.platform == "win32":
+        return "Segoe UI Variable Display"
+    return font_family()
+
+
+# 3D "candy" buttons: (top, bottom, lip, text)
+CANDY = {
+    "default": ("#5cc8ff", "#2a86f0", "#1a56a8", "#ffffff"),
+    "primary": ("#93f25e", "#3fb52a", "#27801a", "#ffffff"),
+    "danger": ("#ff8a8a", "#e8323f", "#9e1d29", "#ffffff"),
+    "gold": ("#ffe680", "#ffb300", "#b87000", "#4a2600"),
+}
+
+
+def _candy(selector: str, colors: tuple[str, str, str, str]) -> str:
+    top, bottom, lip, txt = colors
+    grad = f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:0.5 {bottom}, stop:1 {bottom})"
+    hover = f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.12 {top}, stop:1 {bottom})"
+    return f"""
+{selector} {{ background: {grad}; color: {txt}; border: 1px solid {lip}; border-bottom: 4px solid {lip};
+    border-radius: 12px; padding: 6px 14px 5px 14px; font-weight: 800; }}
+{selector}:hover {{ background: {hover}; }}
+{selector}:pressed {{ border-bottom: 1px solid {lip}; padding-top: 9px; }}
+"""
+
+
 def build_qss(p: Palette) -> str:
+    glass = (f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p.glass_top}, stop:1 {p.glass_bottom})")
+    disp = display_family()
+    candy = "".join([
+        _candy("QPushButton", CANDY["default"]),
+        _candy('QPushButton[kind="primary"]', CANDY["primary"]),
+        _candy('QPushButton[kind="danger"]', CANDY["danger"]),
+        _candy('QPushButton[kind="gold"]', CANDY["gold"]),
+    ])
     return f"""
 * {{ color: {p.text}; font-size: 10pt; }}
-QWidget#Root {{ background: {p.bg}; border: 1px solid {p.border}; }}
-QWidget#Page, QScrollArea, QScrollArea > QWidget > QWidget {{ background: {p.bg}; }}
+QWidget#Root {{ background: transparent; }}
+QWidget#Page, QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget,
+QStackedWidget {{ background: transparent; }}
 QScrollArea {{ border: none; }}
 QLabel {{ background: transparent; }}
-QLabel[role="title"] {{ font-size: 15pt; font-weight: 600; }}
-QLabel[role="section"] {{ color: {p.text2}; font-size: 8.5pt; font-weight: 600; letter-spacing: 0.6px; }}
+QLabel[role="title"] {{ font-family: "{disp}"; font-size: 19pt; font-weight: 900; }}
+QLabel#AppName {{ font-size: 17pt; }}
+QLabel[role="section"] {{ color: {p.section}; font-size: 8pt; font-weight: 800; letter-spacing: 1.2px; }}
 QLabel[role="muted"] {{ color: {p.text2}; font-size: 9pt; }}
-QLabel[role="big"] {{ font-size: 24pt; font-weight: 600; }}
-QLabel[role="value"] {{ font-size: 12pt; font-weight: 600; }}
-QLabel[role="danger"] {{ color: {p.danger}; }}
-QLabel[role="success"] {{ color: {p.success}; }}
-QFrame#Card {{ background: {p.surface}; border-radius: 12px; border: 1px solid {p.border}; }}
-QWidget#TitleBar {{ background: {p.bg}; }}
-QLabel#AppName {{ font-size: 12pt; font-weight: 700; letter-spacing: 3px; }}
-QWidget#NavBar {{ background: {p.surface}; border-top: 1px solid {p.border}; }}
+QLabel[role="big"] {{ font-family: "{disp}"; font-size: 26pt; font-weight: 900; }}
+QLabel[role="value"] {{ font-family: "{disp}"; font-size: 13pt; font-weight: 800; }}
+QLabel[role="danger"] {{ color: {p.danger}; font-weight: 700; }}
+QLabel[role="success"] {{ color: {p.success}; font-weight: 800; }}
+QFrame#Card {{ background: {glass}; border-radius: 18px; border: 1px solid {p.glass_edge};
+    border-bottom: 3px solid {p.glass_shade}; }}
+QFrame#Tile {{ background: {p.input_bg}; border-radius: 14px; border: 1px solid {p.glass_edge};
+    border-top: 2px solid {p.glass_shade}; }}
+QWidget#TitleBar {{ background: transparent; }}
+QWidget#NavBar {{ background: {p.nav_bg}; border-radius: 24px; border: 1px solid {p.glass_edge};
+    border-bottom: 3px solid {p.glass_shade}; }}
 QToolButton#NavButton {{ background: transparent; border: none; color: {p.text2}; font-size: 7.5pt;
-    padding: 4px 0px; border-radius: 8px; }}
-QToolButton#NavButton:checked {{ color: {p.accent}; }}
-QToolButton#NavButton:hover {{ background: {p.surface2}; }}
-QToolButton#TitleButton {{ background: transparent; border: none; border-radius: 6px; padding: 3px; }}
-QToolButton#TitleButton:hover {{ background: {p.surface2}; }}
-QToolButton#TitleButton:checked {{ background: {p.surface2}; }}
-QPushButton {{ background: {p.surface2}; border: none; border-radius: 8px; padding: 6px 12px; }}
-QPushButton:hover {{ background: {p.border}; }}
-QPushButton:disabled {{ color: {p.text2}; }}
-QPushButton[kind="primary"] {{ background: {p.accent}; color: {p.accent_text}; font-weight: 600; }}
-QPushButton[kind="primary"]:disabled {{ background: {p.surface2}; color: {p.text2}; }}
-QPushButton[kind="danger"] {{ color: {p.danger}; }}
-QPushButton[kind="seg"] {{ background: transparent; border-radius: 6px; padding: 4px 8px; color: {p.text2}; }}
-QPushButton[kind="seg"]:checked {{ background: {p.surface}; color: {p.text}; font-weight: 600; }}
-QWidget#Segmented {{ background: {p.surface2}; border-radius: 8px; }}
+    font-weight: 700; padding: 4px 0px 3px 0px; border-radius: 16px; }}
+QToolButton#NavButton:hover {{ background: {p.glass_bottom}; }}
+QToolButton#NavButton:checked {{ color: #ffffff; border: 1px solid #1a56a8; border-bottom: 3px solid #1a56a8;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #6fd3ff, stop:0.55 #2a86f0, stop:1 #2a86f0); }}
+QToolButton#TitleButton {{ background: transparent; border: none; border-radius: 12px; padding: 4px; }}
+QToolButton#TitleButton:hover {{ background: rgba(255,255,255,0.22); }}
+QToolButton#TitleButton:checked {{ background: rgba(255,255,255,0.28); }}
+{candy}
+QPushButton:disabled, QPushButton[kind="primary"]:disabled, QPushButton[kind="danger"]:disabled {{
+    background: rgba(140,150,190,0.45); color: rgba(255,255,255,0.65); border: 1px solid rgba(60,70,120,0.5);
+    border-bottom: 4px solid rgba(60,70,120,0.5); }}
+QPushButton[kind="seg"] {{ background: transparent; border: none; border-radius: 10px; padding: 5px 8px;
+    color: {p.text2}; font-weight: 700; }}
+QPushButton[kind="seg"]:hover {{ background: {p.glass_bottom}; }}
+QPushButton[kind="seg"]:pressed {{ padding-top: 5px; border: none; }}
+QPushButton[kind="seg"]:checked {{ color: #4a2600; font-weight: 800; border: 1px solid #b87000;
+    border-bottom: 3px solid #b87000;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #fff1a6, stop:0.5 #ffc21a, stop:1 #ffb300); }}
+QWidget#Segmented {{ background: {p.input_bg}; border-radius: 13px; border: 1px solid {p.glass_edge}; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QDateEdit {{
-    background: {p.surface}; border: 1px solid {p.border}; border-radius: 7px; padding: 4px 6px;
-    selection-background-color: {p.accent}; }}
+    background: {p.input_bg}; border: 1px solid {p.glass_edge}; border-top: 2px solid {p.glass_shade};
+    border-radius: 10px; padding: 5px 8px; selection-background-color: {p.accent}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
-    border: 1px solid {p.accent}; }}
+    border: 2px solid {p.accent}; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
-QComboBox QAbstractItemView {{ background: {p.surface}; border: 1px solid {p.border};
+QComboBox QAbstractItemView {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
     selection-background-color: {p.accent}; selection-color: {p.accent_text}; outline: none; }}
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0px; }}
-QCheckBox {{ spacing: 8px; }}
-QCheckBox::indicator {{ width: 30px; height: 18px; border-radius: 9px; background: {p.surface2}; }}
-QCheckBox::indicator:checked {{ background: {p.success}; }}
-QProgressBar {{ background: {p.surface2}; border: none; border-radius: 3px; height: 6px; max-height: 6px;
-    text-align: center; color: transparent; }}
-QProgressBar::chunk {{ background: {p.accent}; border-radius: 3px; }}
-QSlider::groove:horizontal {{ height: 4px; background: {p.surface2}; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {p.accent}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: #ffffff; border: 1px solid {p.border}; width: 16px; height: 16px;
-    margin: -7px 0; border-radius: 8px; }}
-QTableWidget {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 8px;
-    gridline-color: {p.border}; alternate-background-color: {p.bg}; }}
+QCheckBox {{ spacing: 10px; font-weight: 600; }}
+QCheckBox::indicator {{ width: 46px; height: 28px; image: url("{ICON_DIR.as_posix()}/toggle_off.svg"); }}
+QCheckBox::indicator:checked {{ image: url("{ICON_DIR.as_posix()}/toggle_on.svg"); }}
+QProgressBar {{ background: {p.input_bg}; border: 1px solid {p.glass_edge}; border-radius: 5px;
+    height: 10px; max-height: 10px; text-align: center; color: transparent; }}
+QProgressBar::chunk {{ border-radius: 4px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #fff1a6, stop:0.5 #ffc21a, stop:1 #ff9500); }}
+QSlider::groove:horizontal {{ height: 8px; background: {p.input_bg}; border-radius: 4px; }}
+QSlider::sub-page:horizontal {{ border-radius: 4px;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #6fd3ff, stop:1 #2a86f0); }}
+QSlider::handle:horizontal {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:1 #dfe6f7);
+    border: 1px solid rgba(0,0,0,0.25); border-bottom: 3px solid rgba(0,0,0,0.30);
+    width: 20px; height: 20px; margin: -8px 0; border-radius: 11px; }}
+QTableWidget {{ background: {p.input_bg}; border: 1px solid {p.glass_edge}; border-radius: 12px;
+    gridline-color: {p.glass_edge}; alternate-background-color: {p.glass_bottom}; }}
 QTableWidget::item:selected {{ background: {p.accent}; color: {p.accent_text}; }}
-QHeaderView::section {{ background: {p.surface2}; border: none; padding: 4px; font-size: 8.5pt;
-    color: {p.text2}; }}
-QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {p.surface2}; border-radius: 3px; min-height: 24px; }}
+QTableCornerButton::section {{ background: transparent; border: none; }}
+QHeaderView {{ background: transparent; }}
+QHeaderView::section {{ background: {p.glass_top}; border: none; padding: 5px; font-size: 8pt;
+    font-weight: 800; color: {p.section}; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 4px 2px; }}
+QScrollBar::handle:vertical {{ background: {p.glass_edge}; border-radius: 3px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
-QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {p.surface2}; border-radius: 3px; min-width: 24px; }}
-QToolTip {{ background: {p.surface}; color: {p.text}; border: 1px solid {p.border}; padding: 4px; }}
-QDialog {{ background: {p.bg}; }}
-QMenu {{ background: {p.surface}; border: 1px solid {p.border}; padding: 4px; }}
-QMenu::item {{ padding: 5px 14px; border-radius: 5px; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px 4px; }}
+QScrollBar::handle:horizontal {{ background: {p.glass_edge}; border-radius: 3px; min-width: 30px; }}
+QToolTip {{ background: {p.surface}; color: {p.text}; border: 1px solid {p.border}; border-radius: 8px;
+    padding: 5px; }}
+QDialog {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {p.bg_top}, stop:1 {p.bg_bottom}); }}
+QMenu {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 10px; padding: 5px; }}
+QMenu::item {{ padding: 6px 16px; border-radius: 7px; }}
 QMenu::item:selected {{ background: {p.accent}; color: {p.accent_text}; }}
 """
 
@@ -212,7 +285,7 @@ def nav_icon(name: str, size: int = 22) -> QIcon:
     """Icon with normal (secondary) and checked (accent) states."""
     p = ThemeManager.current()
     ic = QIcon()
-    for mode_color, state in ((p.text2, QIcon.State.Off), (p.accent, QIcon.State.On)):
+    for mode_color, state in ((p.text2, QIcon.State.Off), ("#ffffff", QIcon.State.On)):
         src = icon(name, mode_color, size)
         for s in (size, size * 2):
             ic.addPixmap(src.pixmap(QSize(s, s)), QIcon.Mode.Normal, state)
