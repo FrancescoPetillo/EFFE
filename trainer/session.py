@@ -143,13 +143,21 @@ class TrainerSession:
         cards = 5 if self.showdown_visible() else Street(min(shown, 3)).board_cards
         return HandRecord(self.table.copy(), list(eng.inputs), list(self.board[:cards]), source="simulated")
 
-    def finish(self, progress=None, should_stop=None, iterations: int = 200) -> HandOutcome:
-        """Review the hand that just ended, store it and its graded decisions."""
+    def analyse(self, progress=None, should_stop=None, iterations: int = 200) -> dict:
+        """Strategic review of the finished hand (pure computation: safe in a worker thread)."""
+        if not self.finished:
+            raise ValueError("La mano non è terminata")
+        return analyse_record(self.record(), iterations=iterations, progress=progress, should_stop=should_stop)
+
+    def finish(self, progress=None, should_stop=None, iterations: int = 200,
+               analysis: dict | None = None) -> HandOutcome:
+        """Review the hand that just ended (or take a ready ``analysis``), store it and its graded decisions."""
         if not self.finished:
             raise ValueError("La mano non è terminata")
         rec = self.record()
         res = hero_result(rec)
-        analysis = analyse_record(rec, iterations=iterations, progress=progress, should_stop=should_stop)
+        if analysis is None:
+            analysis = analyse_record(rec, iterations=iterations, progress=progress, should_stop=should_stop)
         reviews = reviews_from(analysis)
         out = HandOutcome(rec, None if res is None else res / self.table.big_blind, reviews, analysis["summary"])
         if self.hands is not None:

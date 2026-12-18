@@ -113,7 +113,8 @@ def revalidate(draft: ImportDraft, text: str) -> ImportDraft:
 def _draft(fmt: str, text: str, name: str, infos: list[str] | None = None, extra: dict | None = None) -> ImportDraft:
     d = ImportDraft(fmt, text, origin_name=name, extra=extra or {},
                     stages={"Input": "ok", "Parsing": "ok", "Normalization": "ok"})
-    d.issues = [Issue("info", m) for m in (infos or [])]
+    # a default standing in for a field missing from the source is a warning: the user must check it
+    d.issues = [Issue("warning" if m.startswith("Campo non presente") else "info", m) for m in (infos or [])]
     return _validate(d)
 
 

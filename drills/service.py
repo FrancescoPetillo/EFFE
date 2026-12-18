@@ -59,13 +59,22 @@ class DrillService:
         spot.retry_of = data["spot"].get("retry_of") or decision_id
         return spot
 
-    def answer(self, spot: DrillSpot, kind: str, to_amount: float | None = None, progress=None,
-               should_stop=None) -> DecisionReview:
+    @staticmethod
+    def grade(spot: DrillSpot, kind: str, to_amount: float | None = None, progress=None,
+              should_stop=None) -> DecisionReview:
+        """Grade an answer (pure computation: safe in a worker thread)."""
         eng = spot.engine()
         ref = build_reference(eng, iterations=250, progress=progress, should_stop=should_stop)
-        review = grade_decision(ref, kind, to_amount, eng.legal().max_to)
+        return grade_decision(ref, kind, to_amount, eng.legal().max_to)
+
+    def record(self, spot: DrillSpot, review: DecisionReview) -> None:
         self.log.record_decision(review, "drill", drill_key=spot.drill_key, difficulty=spot.level,
                                  data={"spot": spot.to_dict(), "retry_of": spot.retry_of})
+
+    def answer(self, spot: DrillSpot, kind: str, to_amount: float | None = None, progress=None,
+               should_stop=None) -> DecisionReview:
+        review = self.grade(spot, kind, to_amount, progress, should_stop)
+        self.record(spot, review)
         return review
 
     # ------------------------------------------------------------ statistics

@@ -204,6 +204,19 @@ def _check_raise(rng: random.Random, level: int) -> DrillSpot:
                                                 f"Flop {_cards(board)}: fai check e il bottone punta il 33% del piatto.")
 
 
+def _turn_barrel(rng: random.Random, level: int) -> DrillSpot:
+    hole, board = _deal_postflop(rng, charts.open_range("BTN", 6), 4, level)
+    cfg = _table(6, "BTN", 100)
+    cfg.seats[0].hole = hole
+    rec = _play(cfg, board, [
+        ("BTN", "raise_to", 2.5), ("BB", "call", None),
+        ("BB", "check", None), ("BTN", "bet_pct", 0.33), ("BB", "call", None),
+        ("BB", "check", None)])
+    return DrillSpot("turn_barrel", level, rec,
+                     f"Hai aperto dal bottone e puntato il 33% al flop: il big blind ha chiamato. "
+                     f"Board {_cards(board)}: il big blind fa check al turn.")
+
+
 def _river_bluffcatch(rng: random.Random, level: int) -> DrillSpot:
     hole, board = _deal_postflop(rng, charts.call_range("BB", "BTN", 6), 5, level)
     cfg = _table(6, "BB", 100)
@@ -287,6 +300,9 @@ DRILLS: dict[str, Drill] = {d.key: d for d in (
     Drill("check_raise", "Check-raise", 1, "Flop",
           "Fuori posizione contro una continuation bet piccola: fold, call o check-raise.", "BB", "100 BB",
           _check_raise),
+    Drill("turn_barrel", "Seconda puntata al turn", 2, "Turn",
+          "Dopo una continuation bet chiamata: puntare ancora al turn o fare check dietro.", "BTN", "100 BB",
+          _turn_barrel),
     Drill("river_bluffcatch", "River bluff catching", 3, "River",
           "Chiamare o foldare al river contro una puntata grande. Riferimento: equilibrio approssimato "
           "dell'albero di river.", "BB", "100 BB", _river_bluffcatch),
