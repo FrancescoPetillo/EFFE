@@ -30,7 +30,7 @@ class VisionPage(ScrollPage):
         self.add(label("Card Vision", "title"))
         self.add(label("Riconoscimento carte con template matching locale (OpenCV), senza AI. "
                        "Cattura manuale: da usare su simulatori, immagini registrate e ambienti "
-                       "autorizzati. EFFE non fornisce suggerimenti di gioco in tempo reale.", "muted", wrap=True))
+                       "autorizzati. Serve solo se la lettura automatica della pagina Tavolo non riconosce il tuo tavolo.", "muted", wrap=True))
 
         src = Card("Immagine")
         self.monitor = QComboBox()

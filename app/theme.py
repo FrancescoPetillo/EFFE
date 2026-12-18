@@ -56,14 +56,23 @@ class Palette:
     title_top: str = "#fff6b0"
     title_bottom: str = "#ffb700"
     title_stroke: str = "#2a1660"
+    outline: str = "#0b1238"
+    nav_top: str = "#3b4fc4"
+    nav_bottom: str = "#1d2774"
+    panel_top: str = "#3a52c9"
+    panel_bottom: str = "#25348f"
 
 
 DARK = Palette(
-    name="dark", bg="#1a1f55", surface="#262d6b", surface2="#323a85", border="#4a54a8",
+    name="dark", bg="#1c2a7a", surface="#26328a", surface2="#3243a8", border="#4a5cc8",
     text="#ffffff", text2="#aab4ee", accent="#2fb4ff", accent_text="#ffffff",
     success="#5ee04a", danger="#ff4d5e", warning="#ffc93c",
     card_face="#fffdf7", card_red="#e5243b", card_black="#1d1f3a",
     grid_empty="#2a3278", grid_pair="#3a43a0", grid_suited="#313a8c", grid_off="#29316f",
+    bg_top="#2f6bff", bg_bottom="#140f4a", glow1="#46e0ff", glow2="#d05bff",
+    glass_top="rgba(70,96,230,0.92)", glass_bottom="rgba(36,52,150,0.92)",
+    glass_edge="rgba(150,180,255,0.55)", glass_shade="rgba(5,10,45,0.85)",
+    input_bg="rgba(8,12,50,0.55)",
 )
 
 LIGHT = Palette(
@@ -76,7 +85,7 @@ LIGHT = Palette(
     glass_top="rgba(255,255,255,0.94)", glass_bottom="rgba(240,246,255,0.84)",
     glass_edge="rgba(255,255,255,0.95)", glass_shade="rgba(20,40,120,0.30)",
     input_bg="rgba(255,255,255,0.96)", nav_bg="rgba(255,255,255,0.86)", section="#2a5bd7",
-    title_stroke="#1b2f86",
+    title_stroke="#1b2f86", nav_top="#ffffff", nav_bottom="#cfe0ff", panel_top="#ffffff", panel_bottom="#e3eeff",
 )
 
 
@@ -109,7 +118,7 @@ def _candy(selector: str, colors: tuple[str, str, str, str]) -> str:
     grad = f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:0.5 {bottom}, stop:1 {bottom})"
     hover = f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffffff, stop:0.12 {top}, stop:1 {bottom})"
     return f"""
-{selector} {{ background: {grad}; color: {txt}; border: 1px solid {lip}; border-bottom: 4px solid {lip};
+{selector} {{ background: {grad}; color: {txt}; border: 2px solid #0b1238; border-bottom: 5px solid {lip};
     border-radius: 12px; padding: 6px 14px 5px 14px; font-weight: 800; }}
 {selector}:hover {{ background: {hover}; }}
 {selector}:pressed {{ border-bottom: 1px solid {lip}; padding-top: 9px; }}
@@ -134,14 +143,15 @@ QScrollArea {{ border: none; }}
 QLabel {{ background: transparent; }}
 QLabel[role="title"] {{ font-family: "{disp}"; font-size: 19pt; font-weight: 900; }}
 QLabel#AppName {{ font-size: 17pt; }}
-QLabel[role="section"] {{ color: {p.section}; font-size: 8pt; font-weight: 800; letter-spacing: 1.2px; }}
+QLabel[role="section"] {{ color: {p.section}; font-size: 8.5pt; font-weight: 900; letter-spacing: 1.4px; }}
 QLabel[role="muted"] {{ color: {p.text2}; font-size: 9pt; }}
 QLabel[role="big"] {{ font-family: "{disp}"; font-size: 26pt; font-weight: 900; }}
 QLabel[role="value"] {{ font-family: "{disp}"; font-size: 13pt; font-weight: 800; }}
 QLabel[role="danger"] {{ color: {p.danger}; font-weight: 700; }}
 QLabel[role="success"] {{ color: {p.success}; font-weight: 800; }}
-QFrame#Card {{ background: {glass}; border-radius: 18px; border: 1px solid {p.glass_edge};
-    border-bottom: 3px solid {p.glass_shade}; }}
+QFrame#Card {{ background: {glass}; border-radius: 18px; border: 2px solid {p.outline};
+    border-bottom: 5px solid {p.outline}; }}
+QFrame#Panel {{ background: transparent; border: none; }}
 QFrame#Tile {{ background: {p.input_bg}; border-radius: 14px; border: 1px solid {p.glass_edge};
     border-top: 2px solid {p.glass_shade}; }}
 QWidget#TitleBar {{ background: transparent; }}

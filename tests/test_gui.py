@@ -42,7 +42,7 @@ def window(tmp_path, monkeypatch):
 
 def test_window_defaults(window):
     from PySide6.QtCore import Qt
-    assert window.width() == 360 and window.height() == 620
+    assert window.width() == 400 and window.height() == 760
     assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
     window.set_on_top(False)
     assert not window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
@@ -50,7 +50,7 @@ def test_window_defaults(window):
 
 
 def test_navigation_and_theme(window):
-    for i in range(6):
+    for i in range(7):
         window.show_page(i)
         assert window.stack.currentIndex() == i
     window.open_settings()
@@ -66,13 +66,13 @@ def test_navigation_and_theme(window):
 def test_analyzer_updates_from_shared_state(window):
     c = parse_cards("Ah Kh Qh Jh Th 2c 3d")
     window.ctx.hand.set_all(c[:2], c[2:])
-    page = window.pages[0]
+    page = window.pages[1]
     assert page.category.text() == "Royal Flush"
     assert "Nuts attuali" in page.texture.text()
 
 
 def test_quick_entry_validation(window):
-    ed = window.pages[0].editor
+    ed = window.pages[1].editor
     ed.entry.setText("As As")
     ed._apply_entry()
     assert "duplicate" in ed.error.text()
@@ -85,7 +85,7 @@ def test_quick_entry_validation(window):
 def test_equity_runs_in_background_thread(window):
     c = parse_cards("As Ah")
     window.ctx.hand.set_all(c, [])
-    page = window.pages[1]
+    page = window.pages[2]
     page.opponents[0].set_range("KK")
     page.method.set_index(2)
     page.iterations.setValue(5000)
@@ -104,23 +104,23 @@ def test_equity_runs_in_background_thread(window):
 
 def test_equity_input_errors(window):
     window.ctx.hand.clear()
-    page = window.pages[1]
+    page = window.pages[2]
     page.run()
     assert "2 carte" in page.error.text()
 
 
 def test_range_page_send_to_equity(window):
-    rp = window.pages[3]
+    rp = window.pages[4]
     rp.text.setText("QQ+, AKs")
     rp._apply_text()
     assert rp.current.combo_count() == 22
     rp._send()
-    assert window.stack.currentIndex() == 1
-    assert window.pages[1].opponents[0].range_edit.text() == "AA, AKs, KK, QQ"
+    assert window.stack.currentIndex() == 2
+    assert window.pages[2].opponents[0].range_edit.text() == "AA, AKs, KK, QQ"
 
 
 def test_save_hand_and_stats(window):
-    sp = window.pages[4]
+    sp = window.pages[5]
     from database.models import Session
     s = window.ctx.sessions.create(Session("T", 2, "real"))
     sp.form.reload_sessions()
@@ -138,7 +138,7 @@ def test_vision_pipeline_on_synthetic_image(window):
     from vision.calibration import Slot
     from vision.synthetic import CARD_H, CARD_W, render_table
 
-    vp = window.pages[5]
+    vp = window.pages[6]
     cards = parse_cards("AsKd Qh7c2d")
     pos = [(380, 400), (450, 400), (250, 200), (320, 200), (390, 200)]
     img = render_table([(c, x, y) for c, (x, y) in zip(cards, pos)])
@@ -149,3 +149,50 @@ def test_vision_pipeline_on_synthetic_image(window):
     vp.send_to_hand()
     assert window.ctx.hand.hole_cards() == cards[:2]
     assert window.ctx.hand.board_cards() == cards[2:]
+
+
+def _wait_runner(page, attr="runner"):
+    for _ in range(300):
+        wait(30)
+        if not getattr(page, attr).running and not page._debounce.isActive():
+            break
+
+
+def test_table_page_scan_and_advice(window):
+    from vision.synthetic import render_table
+
+    tp = window.table_page
+    assert window.stack.currentWidget() is tp
+    cards = parse_cards("Ah Kh Qh 7h 2c")
+    pos = [(380, 400), (450, 400), (250, 200), (320, 200), (390, 200)]
+    tp.process_image(render_table([(c, x, y) for c, (x, y) in zip(cards, pos)]))
+    _wait_runner(tp, "scan_runner")
+    assert window.ctx.hand.hole_cards() == cards[:2]
+    assert window.ctx.hand.board_cards() == cards[2:]
+    _wait_runner(tp)
+    assert tp.advice is not None and tp.advice.street == "flop"
+    assert tp.banner.title == tp.advice.title
+    assert tp.tracker.hand is not None and tp.tracker.hand.number == 1
+    # next street on the same hand
+    window.ctx.hand.set_board(3, parse_cards("2d")[0])
+    _wait_runner(tp)
+    assert tp.tracker.hand.number == 1 and tp.advice.street == "turn"
+    assert tp.track.current == 2
+
+
+def test_table_page_new_table_and_hand(window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    tp = window.table_page
+    window.ctx.hand.set_all(parse_cards("As Ad"), [])
+    _wait_runner(tp)
+    first = tp.tracker.table.id
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (2.0, True))
+    tp.new_table()
+    assert tp.tracker.table.id != first and tp.tracker.table.big_blind == 2.0
+    assert window.ctx.hand.hole_cards() == []
+    _wait_runner(tp)
+    assert tp.banner.title == "PRONTO"
+    window.ctx.hand.set_all(parse_cards("Ks Kd"), [])
+    _wait_runner(tp)
+    assert tp.advice.action == "raise"

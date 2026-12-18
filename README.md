@@ -5,9 +5,10 @@ Funziona **completamente in locale e offline**: nessuna intelligenza artificiale
 esterna, nessun cloud, nessun abbonamento. Ogni risultato è deterministico oppure una simulazione
 Monte Carlo riproducibile tramite seed.
 
-> EFFE è uno strumento di studio. Non fornisce suggerimenti automatici durante partite online e
-> non si integra con le poker room. La cattura schermo è manuale e pensata per simulatori,
-> immagini registrate e ambienti autorizzati: rispetta sempre i regolamenti della piattaforma.
+> EFFE è uno strumento di studio. Non si integra con le poker room e non agisce mai al posto tuo:
+> la cattura schermo è sempre avviata da te. Usalo su simulatori, play-money, replay e immagini
+> registrate: le poker room vietano gli assistenti in tempo reale durante le partite a soldi veri
+> e possono chiudere l'account. Rispetta sempre i regolamenti della piattaforma.
 
 ## Download (Windows)
 
@@ -25,6 +26,7 @@ Monte Carlo riproducibile tramite seed.
 
 | Modulo | Cosa fa |
 |---|---|
+| **Tavolo** (home) | **SCANSIONA** (F8 con EFFE attivo) cattura lo schermo e legge le carte da solo, senza calibrazione; **Incolla** (Ctrl+V) legge uno screenshot dagli appunti e, con *Auto* attivo, ogni Stamp / Win+Shift+S viene letto subito; si può anche trascinare un'immagine. Mostra la **mossa consigliata** (Rilancia, Punta, Chiama, Check, Fold con importo), equity animata, vinci/pareggi/perdi, outs e probabilità al turn/river, equity richiesta dalle pot odds e il motivo di ogni consiglio. Nuove carte in mano = nuova mano; board più lungo = strada successiva; *Nuovo tavolo* apre una nuova sessione. Tutto viene salvato nello storico. |
 | **01 Hand Analyzer** | Selettore grafico delle 52 carte, 2 hole cards + 5 community, validazione e duplicati, migliore combinazione di 5 carte, categoria (High Card … Royal Flush), kicker, valore e motivazione, texture del board e nuts attuali. |
 | **02 Probability Engine** | Equity, win/tie/lose contro 1–8 avversari (mano precisa, range pesato o random). Enumerazione **esatta** quando gestibile, altrimenti **Monte Carlo** con iterazioni, seed e margine d'errore al 95%. Outs, probabilità di miglioramento esatte, confronto con la regola del 2/4. |
 | **03 Odds Calculator** | Pot odds, equity richiesta, EV, SPR, stack effettivo, implied e reverse implied odds, conversione chips ↔ BB. |
@@ -32,7 +34,7 @@ Monte Carlo riproducibile tramite seed.
 | **05 Session Analytics** | SQLite locale: sessioni, mani, board, posizioni, stack, risultati. Statistiche (mani, profitto, mani vinte, BB/100, per posizione e per tipologia), grafico cumulativo, storico filtrabile. I dati reali, simulati e di studio sono distinti e non vengono mai inventati valori mancanti. |
 | **06 Computer Vision** | Cattura schermo (MSS) o immagine da file, calibrazione degli slot trascinando rettangoli, riconoscimento con template matching OpenCV (nessuna AI), confidence e margine, correzione manuale, apprendimento di nuovi set di template dal tuo tavolo. |
 
-Interfaccia: finestra compatta 360×620, senza bordi, trascinabile, ridimensionabile, sempre in
+Interfaccia in stile gioco mobile (pulsanti 3D, carte animate, anello equity, banner della mossa, toast): finestra 400×760, senza bordi, trascinabile, ridimensionabile, sempre in
 primo piano (disattivabile), tema chiaro/scuro/sistema, navigazione a schede; posizione, dimensione
 e preferenze vengono ricordate. I calcoli pesanti girano in un `QThread` separato e sono annullabili.
 
@@ -50,7 +52,7 @@ python main.py
 ## Test
 
 ```bash
-python -m pytest -q                 # suite completa (189 test)
+python -m pytest -q                 # suite completa (215 test)
 python -m pytest -q -m "not slow"   # salta le verifiche esaustive (~20 s in meno)
 ```
 
@@ -81,6 +83,10 @@ pyinstaller EFFE.spec --noconfirm --clean     # → dist/EFFE.exe
 
 ## Uso rapido
 
+0. **Tavolo**: premi **SCANSIONA** (o Stamp con *Auto* attivo). EFFE legge le tue 2 carte e il
+   board, poi mostra la mossa. Indica quanti avversari sono in gioco e, se vuoi le pot odds, piatto e
+   puntata da pagare (stessa unità della big blind). Se una carta è letta male cliccala e correggila:
+   EFFE memorizza la correzione e la lettura successiva su quel tavolo sarà più precisa.
 1. **Mano**: clicca sugli slot per scegliere le carte (clic destro per svuotare) oppure scrivi
    `AsKd Qh7c2d` nell'inserimento rapido.
 2. **Equity**: aggiungi avversari come *Random*, *Mano* o *Range* (es. `QQ+, AKs`) e scegli
@@ -94,7 +100,16 @@ pyinstaller EFFE.spec --noconfirm --clean     # → dist/EFFE.exe
    *Riconosci carte*. Per un tavolo reale: correggi manualmente le carte e premi *Impara template*
    finché il set non copre il mazzo; da lì il riconoscimento è automatico per quel layout.
 
-### Nota sulla Computer Vision
+### Lettura automatica delle carte (pagina Tavolo)
+
+Non serve calibrare: EFFE cerca le facce chiare e rettangolari delle carte, legge l'indice
+(valore + seme nell'angolo) confrontandolo con un archivio di glifi disegnati con i font di sistema e
+con forme di semi, e usa il colore per distinguere i semi (supporta anche i mazzi a 4 colori). Il
+board è la riga di 3–5 carte più vicina al centro, la tua mano la coppia più in basso. Le correzioni
+manuali vengono salvate in `%APPDATA%\EFFE\glyphs`. Se la lettura automatica non trova la tua mano e
+hai un profilo calibrato nella pagina Vision, EFFE usa quello.
+
+### Nota sulla Computer Vision (calibrazione manuale)
 
 Il set di template **predefinito** è generato da EFFE (`vision/synthetic.py`) e riconosce le carte
 disegnate in quello stile (usato nei test). Ogni client di poker disegna le carte in modo diverso:
@@ -117,9 +132,9 @@ EFFE/
 │   ├── odds.py                pot odds, EV, SPR, implied/reverse implied
 │   ├── ranges.py              matrice 169, range pesati, notazione, JSON, preset posizioni
 │   └── board_analyzer.py      texture del board, nuts
-├── vision/                    OpenCV/MSS: cattura, calibrazione, template matching
+├── vision/                    OpenCV/MSS: cattura, lettura automatica (auto_detect, glyphs), calibrazione
 ├── database/                  SQLite (schema versionato) e modelli
-├── analytics/                 storico mani, sessioni, report
+├── analytics/                 storico mani, sessioni, report, table_tracker (tavolo → mani → strade)
 ├── app/                       GUI PySide6 (window, navigation, theme, pages/, components/)
 ├── tests/                     pytest (core, analytics, vision, GUI offscreen)
 └── assets/                    icone SVG, icona dell'app
@@ -142,6 +157,10 @@ print(r.method_label(), r.hero.equity)
 * L'enumerazione esatta preflop testa-a-testa (1,7 milioni di board) richiede ~3 s con il valutatore
   vettoriale NumPy; in modalità *Auto* si usa Monte Carlo (100.000 simulazioni ≈ 1,5 s); *Esatto* resta disponibile manualmente.
 * I range preimpostati per posizione sono indicativi (non output di solver) e modificabili.
-* Il riconoscimento carte richiede un set di template per ogni stile grafico di tavolo.
+* La lettura automatica è stata verificata su tavoli generati con diversi font, dimensioni e mazzi a
+  4 colori, non sui client reali: carte molto inclinate, coperte o con indici disegnati in modo
+  insolito possono richiedere una correzione manuale (che viene poi ricordata).
+* Il consiglio è aritmetica di poker (equity contro range realistici, pot odds, outs, classifica
+  preflop), non l'output di un solver: non conosce posizione, stack e tendenze degli avversari.
 * La finestra è senza bordi nativi: lo snap di Windows funziona trascinando dalla barra del titolo,
   il ridimensionamento dai bordi o dall'angolo in basso a destra.

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.components.common import GameTitle
+from app.components.game import Toast
 from app.navigation import TABS, NavBar
 from app.pages.analyzer import AnalyzerPage
 from app.pages.equity import EquityPage
@@ -17,11 +18,12 @@ from app.pages.odds import OddsPage
 from app.pages.ranges import RangesPage
 from app.pages.sessions import SessionsPage
 from app.pages.settings import SettingsPage
+from app.pages.table import TablePage
 from app.pages.vision import VisionPage
 from app.state import AppContext
 from app.theme import ThemeManager, clear_icon_cache, icon
 
-DEFAULT_SIZE = QSize(360, 620)
+DEFAULT_SIZE = QSize(400, 760)
 EDGE = 6
 RADIUS = 22.0
 
@@ -97,7 +99,7 @@ class MainWindow(QWidget):
         self.setWindowTitle("EFFE")
         self.setObjectName("Root")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMinimumSize(320, 480)
+        self.setMinimumSize(360, 520)
         self.setMouseTracking(True)
 
         root = QVBoxLayout(self)
@@ -107,7 +109,8 @@ class MainWindow(QWidget):
         root.addWidget(self.title)
 
         self.stack = QStackedWidget()
-        self.pages = [AnalyzerPage(ctx), EquityPage(ctx), OddsPage(ctx), RangesPage(ctx),
+        self.table_page = TablePage(ctx)
+        self.pages = [self.table_page, AnalyzerPage(ctx), EquityPage(ctx), OddsPage(ctx), RangesPage(ctx),
                       SessionsPage(ctx), VisionPage(ctx)]
         for p in self.pages:
             self.stack.addWidget(p)
@@ -132,8 +135,9 @@ class MainWindow(QWidget):
         self.nav.selected.connect(self.show_page)
         self.settings_page.theme_selected.connect(self.apply_theme)
         self.settings_page.on_top_toggled.connect(self.set_on_top)
-        ctx.send_range_to_equity.connect(lambda _t: self.show_page(1))
+        ctx.send_range_to_equity.connect(lambda _t: self.show_page(2))
 
+        self.toast = Toast(self)
         self._restore()
 
     # ------------------------------------------------------------ pages
@@ -149,10 +153,17 @@ class MainWindow(QWidget):
         self._fade(target)
 
     def _fade(self, w: QWidget) -> None:
+        start = w.pos()
+        slide = QPropertyAnimation(w, b"pos", w)
+        slide.setDuration(260)
+        slide.setStartValue(start + QPoint(0, 26))
+        slide.setEndValue(start)
+        slide.setEasingCurve(QEasingCurve.Type.OutBack)
+        slide.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
         eff = QGraphicsOpacityEffect(w)
         w.setGraphicsEffect(eff)
         anim = QPropertyAnimation(eff, b"opacity", w)
-        anim.setDuration(140)
+        anim.setDuration(200)
         anim.setStartValue(0.35)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -178,7 +189,7 @@ class MainWindow(QWidget):
         self.update()
         for w in self.findChildren(QWidget):
             w.update()
-        sessions = self.pages[4]
+        sessions = self.pages[5]
         if sessions.plot is not None:
             sessions.refresh_stats()
         self.ctx.theme_changed.emit(mode)
@@ -205,6 +216,8 @@ class MainWindow(QWidget):
         geo = self.ctx.settings.value("geometry")
         if isinstance(geo, QByteArray) and not geo.isEmpty():
             self.restoreGeometry(geo)
+            if self.width() < DEFAULT_SIZE.width() or self.height() < 640:
+                self.resize(max(self.width(), DEFAULT_SIZE.width()), max(self.height(), DEFAULT_SIZE.height()))
         else:
             self.resize(DEFAULT_SIZE)
             scr = QApplication.primaryScreen()
@@ -217,8 +230,9 @@ class MainWindow(QWidget):
 
     def closeEvent(self, e) -> None:  # noqa: N802
         self.ctx.settings.setValue("geometry", self.saveGeometry())
+        self.table_page.shutdown()
         for p in self.pages:
-            for runner in getattr(p, "runner", None), getattr(p, "outs_runner", None):
+            for runner in (getattr(p, "runner", None), getattr(p, "outs_runner", None), getattr(p, "scan_runner", None)):
                 if runner is not None and runner.running:
                     runner.cancel()
                     runner.wait(3000)
@@ -251,6 +265,20 @@ class MainWindow(QWidget):
             rg.setColorAt(0.0, col1)
             rg.setColorAt(1.0, col2)
             qp.fillRect(r, rg)
+        # diagonal light stripes (game-menu texture)
+        qp.save()
+        qp.setPen(QPen(QColor(255, 255, 255, 13), 18))
+        x = r.x() - r.height()
+        while x < r.right():
+            qp.drawLine(QPointF(x, r.bottom()), QPointF(x + r.height(), r.y()))
+            x += 56
+        qp.restore()
+        for sx, sy, sr in ((0.12, 0.08, 2.2), (0.86, 0.14, 1.6), (0.7, 0.42, 1.4), (0.08, 0.6, 1.8),
+                           (0.92, 0.78, 2.0), (0.35, 0.9, 1.5)):
+            pt = QPointF(r.width() * sx, r.height() * sy)
+            qp.setPen(Qt.PenStyle.NoPen)
+            qp.setBrush(QColor(255, 255, 255, 90))
+            qp.drawEllipse(pt, sr, sr)
         # glossy top sheen
         sheen = QLinearGradient(r.topLeft(), QPointF(r.x(), r.y() + 90))
         sheen.setColorAt(0.0, QColor(255, 255, 255, 45))
