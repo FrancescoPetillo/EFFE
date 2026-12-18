@@ -153,6 +153,7 @@ class GlyphBank:
             self._matrix = np.stack(self._vecs) if self._vecs else np.zeros((0, GW * GH), np.float32)
             self._asp = np.log(np.asarray(self._aspects, np.float32))
             self._lab = np.asarray(self.labels)
+            self._uniq, self._lab_id = np.unique(self._lab, return_inverse=True)
 
     def label_scores(self, mask: np.ndarray, allowed: Iterable[str] | None = None) -> dict[str, float]:
         """Best score per label (same scoring as :meth:`match`)."""
@@ -184,14 +185,15 @@ class GlyphBank:
             if not ok.any():
                 return None
             scores = np.where(ok, scores, -9.0)
-        best: dict[str, float] = {}
-        for i in np.argsort(scores)[::-1][:40]:
-            lab = self.labels[i]
-            if lab not in best:
-                best[lab] = float(scores[i])
-        ranked = sorted(best.items(), key=lambda kv: kv[1], reverse=True)
-        top = ranked[0]
-        second = ranked[1][1] if len(ranked) > 1 else -1.0
+        # best score of every label over all its references: with many fonts the top
+        # matches can all be one label, and the runner-up must still be the next label
+        per = np.full(len(self._uniq), -9.0, np.float32)
+        np.maximum.at(per, self._lab_id, scores.astype(np.float32))
+        if allowed is not None:
+            per[~np.isin(self._uniq, list(allowed))] = -9.0
+        order = np.argsort(per)[::-1]
+        top = (str(self._uniq[order[0]]), float(per[order[0]]))
+        second = float(per[order[1]]) if len(order) > 1 and per[order[1]] > -9.0 else -1.0
         return Match(top[0], top[1], second)
 
     # ------------------------------------------------------------ learning

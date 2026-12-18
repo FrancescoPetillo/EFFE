@@ -17,8 +17,40 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from core.cards import RANKS, SUITS
 
 SYM = {"c": "♣", "d": "♦", "h": "♥", "s": "♠"}
+FALLBACK_FAMILIES = ("DejaVu Sans", "Arial", "Segoe UI", "Liberation Sans", "Noto Sans", "Helvetica")
+_WIN_FONT_FILES = ("arial.ttf", "arialbd.ttf", "segoeui.ttf", "segoeuib.ttf", "seguisym.ttf", "times.ttf",
+                   "timesbd.ttf", "georgia.ttf", "verdana.ttf", "tahoma.ttf", "calibri.ttf")
+
+
+def ensure_fonts() -> None:
+    """The ``offscreen`` Qt platform on Windows starts with no fonts at all: load the system ones,
+    otherwise cards would be drawn with empty boxes instead of ranks and suits."""
+    import os
+    from pathlib import Path
+
+    from PySide6.QtGui import QFontDatabase
+
+    if QFontDatabase.families():
+        return
+    for d in (Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts", Path("/usr/share/fonts"),
+              Path("/System/Library/Fonts")):
+        if not d.exists():
+            continue
+        files = [d / f for f in _WIN_FONT_FILES if (d / f).exists()] or list(d.rglob("*.ttf"))[:40]
+        for f in files:
+            QFontDatabase.addApplicationFont(str(f))
+
+
+def _family(name: str) -> str:
+    from PySide6.QtGui import QFontDatabase
+
+    fams = set(QFontDatabase.families())
+    if name in fams:
+        return name
+    return next((f for f in FALLBACK_FAMILIES if f in fams), name)
 
 def card_img(card, w, h, font="DejaVu Sans", style="classic", face=(250, 250, 248), four=False):
+    ensure_fonts()
     img = QImage(w, h, QImage.Format.Format_ARGB32); img.fill(QColor(0, 0, 0, 0))
     qp = QPainter(img); qp.setRenderHint(QPainter.RenderHint.Antialiasing)
     qp.setBrush(QColor(*face)); qp.setPen(QPen(QColor(90, 90, 90), 1.2))
@@ -28,7 +60,7 @@ def card_img(card, w, h, font="DejaVu Sans", style="classic", face=(250, 250, 24
     col = red if s in "hd" else blk
     if four: col = {"h": red, "d": QColor(25, 80, 215), "s": blk, "c": QColor(25, 140, 45)}[s]
     qp.setPen(col); txt = "10" if r == "T" else r
-    f = QFont(font); f.setBold(True)
+    f = QFont(_family(font)); f.setBold(True)
     if style == "classic":
         f.setPixelSize(int(h * 0.24)); qp.setFont(f)
         qp.drawText(QRectF(2, 1, w * 0.42, h * 0.27), Qt.AlignmentFlag.AlignCenter, txt)

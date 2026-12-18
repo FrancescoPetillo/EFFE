@@ -544,7 +544,7 @@ def confirm_with_pip(card: FoundCard, glyphs: list[Glyph], used: set[int], bank:
     if pm.label == s.label:
         card.suit_score = max(card.suit_score, pm.score)
         card.suit_margin = max(card.suit_margin, pm.score - pm.second)
-    elif card.suit_margin < 0.15:
+    elif card.suit_margin < 0.15 or pm.score - pm.second >= 0.10:
         card.note = f"seme incerto: indice {s.label[2:]}, centro {pm.label[2:]}"
 
 
@@ -740,6 +740,19 @@ def assign_by_slots(cards: list[FoundCard], slots: dict[str, tuple[int, int, int
     return read
 
 
+def keep_sure_roles(read: TableRead) -> TableRead:
+    """Drop unsure cards from the roles: hole keeps its sure cards, the board its sure prefix."""
+    read.hole = [c for c in read.hole if c.certain]
+    board = []
+    for c in read.board:
+        if not c.certain:
+            break
+        board.append(c)
+    read.board = board
+    read.others = [c for c in read.others if c.certain]
+    return read
+
+
 # ---------------------------------------------------------------- entry point
 def read_table(img: np.ndarray, bank: GlyphBank | None = None, roi: tuple[int, int, int, int] | None = None,
                slots: dict[str, tuple[int, int, int, int]] | None = None) -> TableRead:
@@ -778,11 +791,15 @@ def read_table(img: np.ndarray, bank: GlyphBank | None = None, roi: tuple[int, i
                                       "why": f"seme poco somigliante ({c.suit_score:.2f})"})
             continue
         unsure.append(c)
+    # roles come from the layout of every card found (an unsure flop card still marks the
+    # board row, so the two sure ones are not taken for the hole cards); only sure cards
+    # are then kept in a role
     if slots:
         shifted = {k: (x - ox, y - oy, w, h) for k, (x, y, w, h) in slots.items()}
-        read = assign_by_slots(sure, shifted)
+        read = assign_by_slots(sure + unsure, shifted)
     else:
-        read = assign_roles(sure, work.shape[1], work.shape[0])
+        read = assign_roles(sure + unsure, work.shape[1], work.shape[0])
+    read = keep_sure_roles(read)
     read.uncertain = unsure
     read.report = report
     # back to original-image coordinates

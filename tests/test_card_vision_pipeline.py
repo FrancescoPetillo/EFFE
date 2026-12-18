@@ -28,12 +28,13 @@ from vision.calibration import CalibrationProfile, Slot  # noqa: E402
 from vision.glyphs import default_bank, reset_default_bank  # noqa: E402
 from vision.scan_merge import merge_scan  # noqa: E402
 
-from .realistic_tables import client_table  # noqa: E402
+from .realistic_tables import client_table, ensure_fonts  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def bank():
     QApplication.instance() or QApplication([])
+    ensure_fonts()          # before the bank: it also draws references with the system fonts
     reset_default_bank()
     return default_bank()
 
@@ -64,6 +65,9 @@ def run(bank, seeds, **kw):
     {"four": True, "font": "Noto Sans"},  # four-colour deck
 ])
 def test_client_tables_hole_and_board(bank, variant):
+    from PySide6.QtGui import QFontDatabase
+
+    assert QFontDatabase.families(), "no fonts: the test tables would have no ranks or suits"
     ok_h, ok_b, wrong = run(bank, range(10), **variant)
     assert wrong == 0
     assert ok_b >= 9
