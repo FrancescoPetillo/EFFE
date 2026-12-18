@@ -84,6 +84,8 @@ class GlyphBank:
         self._aspects: list[float] = []
         self._matrix: np.ndarray | None = None
         self.user_dir: Path | None = None
+        self.raw_suits: list[tuple[str, np.ndarray]] = []   # tight suit masks (for small glyphs)
+        self._small_cache: dict[tuple[int, int], tuple[list[str], np.ndarray]] = {}
 
     def __len__(self) -> int:
         return len(self.labels)
@@ -96,13 +98,78 @@ class GlyphBank:
         self._vecs.append(res[0])
         self._aspects.append(res[1])
         self._matrix = None
+        if label.startswith("s:"):
+            m = (mask > 0).astype(np.uint8)
+            ys, xs = np.nonzero(m)
+            self.raw_suits.append((label, m[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32)))
+            self._small_cache.clear()
         return True
+
+    def match_small_suit(self, ink: np.ndarray, allowed: Iterable[str] | None = None) -> Match | None:
+        best = self.small_suit_scores(ink, allowed)
+        if not best:
+            return None
+        ranked = sorted(best.items(), key=lambda kv: kv[1], reverse=True)
+        return Match(ranked[0][0], ranked[0][1], ranked[1][1] if len(ranked) > 1 else -1.0)
+
+    def small_suit_scores(self, ink: np.ndarray, allowed: Iterable[str] | None = None) -> dict[str, float]:
+        """Suit of a *small* glyph, compared at its own size on grey levels.
+
+        References are shrunk to the glyph's size with area averaging, which
+        reproduces the anti-aliasing of a small symbol on screen; the binary
+        mask used by :meth:`match` loses exactly that information.
+        """
+        h, w = ink.shape
+        if h < 4 or w < 4 or not self.raw_suits:
+            return {}
+        key = (h, w)
+        if key not in self._small_cache:
+            labs, vecs = [], []
+            for lab, m in self.raw_suits:
+                r = cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA).ravel()
+                r = r - r.mean()
+                n = float(np.linalg.norm(r))
+                if n > 1e-6:
+                    labs.append(lab)
+                    vecs.append(r / n)
+            self._small_cache[key] = (labs, np.stack(vecs) if vecs else np.zeros((0, h * w), np.float32))
+        labs, mat = self._small_cache[key]
+        v = ink.astype(np.float32).ravel()
+        v = v - v.mean()
+        n = float(np.linalg.norm(v))
+        if n < 1e-6 or len(labs) == 0:
+            return {}
+        scores = mat @ (v / n)
+        best: dict[str, float] = {}
+        for lab, sc in zip(labs, scores):
+            if allowed is not None and lab not in allowed:
+                continue
+            if sc > best.get(lab, -9.0):
+                best[lab] = float(sc)
+        return best
 
     def _ensure(self) -> None:
         if self._matrix is None:
             self._matrix = np.stack(self._vecs) if self._vecs else np.zeros((0, GW * GH), np.float32)
             self._asp = np.log(np.asarray(self._aspects, np.float32))
             self._lab = np.asarray(self.labels)
+
+    def label_scores(self, mask: np.ndarray, allowed: Iterable[str] | None = None) -> dict[str, float]:
+        """Best score per label (same scoring as :meth:`match`)."""
+        res = normalise(mask)
+        if res is None or not self.labels:
+            return {}
+        self._ensure()
+        vec, aspect = res
+        scores = self._matrix @ vec - self.ASPECT_PENALTY * np.abs(self._asp - np.log(aspect))
+        out: dict[str, float] = {}
+        allowed = set(allowed) if allowed is not None else None
+        for lab, sc in zip(self.labels, scores):
+            if allowed is not None and lab not in allowed:
+                continue
+            if sc > out.get(lab, -9.0):
+                out[lab] = float(sc)
+        return out
 
     def match(self, mask: np.ndarray, allowed: Iterable[str] | None = None) -> Match | None:
         """Best label for ``mask`` (score = correlation minus an aspect-ratio penalty)."""

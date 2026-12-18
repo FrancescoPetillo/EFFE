@@ -87,6 +87,9 @@ class TaskRunner(QObject):
 
     def wait(self, ms: int = 5000) -> None:
         if self._thread is not None:
+            # quit() reaches the thread through the main event loop, which is blocked
+            # while we wait here: ask the thread's loop to stop directly (thread-safe)
+            self._thread.quit()
             self._thread.wait(ms)
 
     def _cleanup(self) -> None:

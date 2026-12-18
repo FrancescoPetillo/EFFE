@@ -27,6 +27,8 @@ class VisionPage(ScrollPage):
         self.profiles_dir = ctx.data_dir / "profiles"
         self.templates_dir = ctx.data_dir / "templates"
         self.detections = []
+        self.auto_out: dict | None = None
+        self._area_mode = False
         self.add(label("Card Vision", "title"))
         self.add(label("Riconoscimento carte con template matching locale (OpenCV), senza AI. "
                        "Cattura manuale: da usare su simulatori, immagini registrate e ambienti "
@@ -58,6 +60,11 @@ class VisionPage(ScrollPage):
         self.draw_btn.setCheckable(True)
         self.draw_btn.toggled.connect(self._toggle_draw)
         cal.add(row(self.slot_combo, self.draw_btn, button("Rimuovi", slot=self._remove_slot)))
+        self.area_btn = button("Seleziona area tavolo")
+        self.area_btn.setCheckable(True)
+        self.area_btn.setToolTip("Trascina un rettangolo attorno al tavolo: la lettura automatica guarderà solo lì")
+        self.area_btn.toggled.connect(self._toggle_area)
+        cal.add(row(self.area_btn, button("Togli area", slot=self._clear_area), None))
         self.threshold = QDoubleSpinBox()
         self.threshold.setRange(0.3, 0.99)
         self.threshold.setSingleStep(0.01)
@@ -69,7 +76,11 @@ class VisionPage(ScrollPage):
         self.add(cal)
 
         rec = Card("Riconoscimento")
-        rec.add(row(button("Riconosci carte", "primary", self.recognize), None))
+        auto_btn = button("Lettura automatica", "primary", self.auto_read)
+        auto_btn.setToolTip("Lo stesso riconoscimento di SCANSIONA, sull'immagine qui sopra a piena risoluzione")
+        rec.add(row(auto_btn, button("Riconosci (template)", slot=self.recognize), None))
+        rec.add(row(button("Crea slot dalle carte trovate", slot=self.slots_from_read),
+                    button("Dettagli…", slot=self.show_details), None))
         self.result_grid = QGridLayout()
         self.result_grid.setHorizontalSpacing(8)
         self.result_grid.setVerticalSpacing(4)
@@ -213,15 +224,37 @@ class VisionPage(ScrollPage):
 
     # ------------------------------------------------------------ calibration
     def _toggle_draw(self, on: bool) -> None:
+        if on and self.area_btn.isChecked():
+            self.area_btn.setChecked(False)
         self.canvas.draw_mode = on
         self.canvas.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
         if on:
             self.cal_info.setText("Trascina sull'immagine un rettangolo attorno alla carta per lo slot selezionato.")
 
+    def _toggle_area(self, on: bool) -> None:
+        self._area_mode = on
+        if on:
+            self.draw_btn.setChecked(False)
+            self.cal_info.setText("Trascina sull'immagine un rettangolo attorno a tutto il tavolo.")
+        self.canvas.draw_mode = on or self.draw_btn.isChecked()
+        self.canvas.setCursor(Qt.CursorShape.CrossCursor if self.canvas.draw_mode else Qt.CursorShape.ArrowCursor)
+
+    def _clear_area(self) -> None:
+        if self.profile:
+            self.profile.set_table_area(None)
+            self._refresh_overlays()
+
     def _rect_drawn(self, x: int, y: int, w: int, h: int) -> None:
         if self.image is None or self.profile is None:
             return
         ih, iw = self.image.shape[:2]
+        if self._area_mode:
+            # rectangle arrives in original-image pixels (ImageCanvas maps from the preview)
+            self.profile.set_table_area((x / iw, y / ih, w / iw, h / ih))
+            self.profile.monitor = self.monitor.currentData() or self.profile.monitor
+            self.area_btn.setChecked(False)
+            self._refresh_overlays()
+            return
         name = self.slot_combo.currentData()
         self.profile.set_slot(Slot.from_pixels(name, x, y, w, h, iw, ih))
         nxt = SLOT_NAMES.index(name) + 1
@@ -241,7 +274,8 @@ class VisionPage(ScrollPage):
         if p is None:
             return
         n = len(p.slots)
-        self.cal_info.setText(f"{n}/7 slot calibrati. Le coordinate sono relative all'immagine, "
+        area = "area tavolo impostata" if p.table_area else "nessuna area tavolo (si legge tutto lo schermo)"
+        self.cal_info.setText(f"{n}/7 slot calibrati · {area}. Le coordinate sono relative all'immagine, "
                               "quindi il profilo resta valido se la finestra del tavolo cambia scala.")
         if self.image is None:
             self.canvas.set_overlays([])
@@ -249,6 +283,10 @@ class VisionPage(ScrollPage):
         ih, iw = self.image.shape[:2]
         acc = ThemeManager.current().accent
         ov = []
+        if p.table_area:
+            x, y, w, h = p.table_area_pixels(iw, ih)
+            ov.append(("Tavolo", QRectF(x, y, w, h), "#29b6f6"))
+        ov += self._read_overlays()
         for s in p.slots:
             x, y, w, h = s.to_pixels(iw, ih)
             ov.append((SLOT_LABELS[s.name], QRectF(x, y, w, h), acc))
@@ -289,6 +327,82 @@ class VisionPage(ScrollPage):
         missing = "" if ts.complete else f" Il set '{ts.name}' ha {len(ts.templates)}/52 template."
         self.status.setText((f"{review} carte da verificare manualmente." if review else "Riconoscimento completato.")
                             + missing)
+
+    # ------------------------------------------------------------ automatic reading (same as Tavolo)
+    def _read_overlays(self) -> list:
+        out = self.auto_out
+        if not out or self.image is None or out.get("shape") != self.image.shape:
+            return []
+        read = out["read"]
+        roles = {id(c): "M" for c in read.hole}
+        roles.update({id(c): ("F", "F", "F", "T", "R")[i] for i, c in enumerate(read.board)})
+        ov = []
+        for c in read.hole + read.board + read.others + read.uncertain:
+            x, y, w, h = c.index_box
+            tag = f"{roles.get(id(c), '')} {c.text}{'' if c.certain else '?'} {c.confidence:.2f}".strip()
+            ov.append((tag, QRectF(x, y, w, h), "#3ccc3c" if c.certain else "#ff9800"))
+        for cand in read.report.candidates[:20]:
+            ov.append((f"{cand['rank']}?", QRectF(cand["x"], cand["y"], cand["h"], cand["h"]), "#e53935"))
+        return ov
+
+    def auto_read(self) -> None:
+        if self.image is None:
+            self.status.setText("Prima cattura lo schermo o apri un'immagine.")
+            return
+        from app.pages.table import scan_image
+
+        if self.profile:
+            self.profile.save(self.profiles_dir)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            out = scan_image(self.image, self.ctx.data_dir, self.profile.name if self.profile else None)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.auto_out = out
+        read = out["read"]
+        for n in SLOT_NAMES:
+            self.result_slots[n].set_card(None, emit=False)
+            self.result_info[n].setText("—")
+        names = [("hole1", "hole2")[i] for i in range(len(read.hole))]
+        names += [("flop1", "flop2", "flop3", "turn", "river")[i] for i in range(len(read.board))]
+        for n, c in zip(names, read.hole + read.board):
+            self.result_slots[n].set_card(c.card, emit=False)
+            self.result_info[n].setText(f"valore {c.rank_score:.2f} · seme {c.suit_score:.2f}")
+        self._refresh_overlays()
+        msg = read.explain()
+        if read.report.problems:
+            msg += "\n" + "\n".join("• " + p for p in read.report.problems)
+        self.status.setText(msg)
+
+    def slots_from_read(self) -> None:
+        """Calibrate the slots from the cards found by the automatic reading."""
+        if not self.auto_out or self.profile is None or self.image is None:
+            self.status.setText("Esegui prima la «Lettura automatica».")
+            return
+        read = self.auto_out["read"]
+        ih, iw = self.image.shape[:2]
+        names = [("hole1", "hole2")[i] for i in range(len(read.hole))]
+        names += [("flop1", "flop2", "flop3", "turn", "river")[i] for i in range(len(read.board))]
+        if not names:
+            self.status.setText("Nessuna carta sicura da usare come slot.")
+            return
+        for n, c in zip(names, read.hole + read.board):
+            g = c.glyph_h
+            x0, y0 = max(0, int(c.x - 0.5 * g)), max(0, int(c.y - 0.5 * g))
+            x1, y1 = min(iw, int(c.x + 2.6 * g)), min(ih, int(c.y + 3.6 * g))
+            self.profile.set_slot(Slot.from_pixels(n, x0, y0, x1 - x0, y1 - y0, iw, ih))
+        self.profile.monitor = self.monitor.currentData() or self.profile.monitor
+        path = self.profile.save(self.profiles_dir)
+        self._refresh_overlays()
+        self.status.setText(f"{len(names)} slot creati e salvati in {path.name}. SCANSIONA userà questo profilo.")
+
+    def show_details(self) -> None:
+        if not self.auto_out:
+            self.status.setText("Esegui prima la «Lettura automatica».")
+            return
+        from app.components.scan_details import ScanDetailsDialog
+
+        ScanDetailsDialog(self.auto_out, self).exec()
 
     def send_to_hand(self) -> None:
         get = lambda n: self.result_slots[n].card  # noqa: E731

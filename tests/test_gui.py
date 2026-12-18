@@ -196,3 +196,70 @@ def test_table_page_new_table_and_hand(window, monkeypatch):
     window.ctx.hand.set_all(parse_cards("Ks Kd"), [])
     _wait_runner(tp)
     assert tp.advice.action == "raise"
+
+
+def test_table_scan_board_only_and_details(window):
+    """The reported case: board readable, hole cards not — the board must still reach the table."""
+    from vision.synthetic import render_table
+
+    tp = window.table_page
+    board = parse_cards("Qs 7h 2c")
+    tp.process_image(render_table([(c, x, y) for c, (x, y) in zip(board, [(250, 200), (320, 200), (390, 200)])]))
+    _wait_runner(tp, "scan_runner")
+    assert window.ctx.hand.hole_cards() == []
+    assert window.ctx.hand.board_cards() == board
+    assert "Mancano: le tue carte" in tp.status.text()
+    assert tp.details_btn.isVisibleTo(tp)
+    from app.components.scan_details import ScanDetailsDialog, report_text
+
+    dlg = ScanDetailsDialog(tp.last_scan, tp)
+    assert "Screenshot originale" in report_text(tp.last_scan)
+    dlg.close()
+
+
+def test_table_scan_asks_before_replacing_manual_cards(window, monkeypatch):
+    from vision.synthetic import render_table
+
+    tp = window.table_page
+    tp._user_edit("hole", 0, parse_cards("As")[0])
+    tp._user_edit("hole", 1, parse_cards("Ad")[0])
+    cards = parse_cards("Kh Kd 9c 8c 2s")
+    img = render_table([(c, x, y) for c, (x, y) in zip(cards, [(380, 400), (450, 400), (250, 200), (320, 200),
+                                                               (390, 200)])])
+    asked = []
+    monkeypatch.setattr(tp, "_ask_overwrite", lambda plan: asked.append(plan) or False)
+    tp.process_image(img)
+    _wait_runner(tp, "scan_runner")
+    assert len(asked) == 1
+    assert window.ctx.hand.hole_cards() == parse_cards("As Ad")       # kept
+    assert window.ctx.hand.board_cards() == cards[2:]                  # board was empty: filled
+    monkeypatch.setattr(tp, "_ask_overwrite", lambda plan: True)
+    tp.process_image(img)
+    _wait_runner(tp, "scan_runner")
+    assert window.ctx.hand.hole_cards() == cards[:2]
+    assert not tp._manual
+
+
+def test_vision_page_auto_read_area_and_slots(window):
+    from vision.synthetic import render_table
+
+    vp = window.pages[6]
+    cards = parse_cards("Ah Kd Qs 7h 2c")
+    img = render_table([(c, x, y) for c, (x, y) in zip(cards, [(380, 400), (450, 400), (250, 200), (320, 200),
+                                                               (390, 200)])])
+    vp._set_image(img)
+    vp.area_btn.setChecked(True)
+    h, w = img.shape[:2]
+    vp._rect_drawn(100, 100, w - 200, h - 150)
+    assert vp.profile.table_area is not None and not vp.area_btn.isChecked()
+    vp.auto_read()
+    read = vp.auto_out["read"]
+    assert read.hole_cards == cards[:2] and read.board_cards == cards[2:]
+    assert read.report.roi == (100, 100, w - 200, h - 150)
+    assert vp.result_slots["hole1"].card == cards[0] and vp.result_slots["flop3"].card == cards[4]
+    assert any(t.startswith("M ") for t, _r, _c in vp.canvas.overlays)
+    vp.slots_from_read()
+    assert {s.name for s in vp.profile.slots} == {"hole1", "hole2", "flop1", "flop2", "flop3"}
+    vp.auto_read()
+    assert vp.auto_out["read"].by_profile
+    assert vp.auto_out["read"].board_cards == cards[2:]

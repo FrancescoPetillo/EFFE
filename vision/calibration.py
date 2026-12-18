@@ -56,6 +56,27 @@ class CalibrationProfile:
     monitor: int = 1
     region: dict | None = None  # absolute capture region, optional
     slots: list[Slot] = field(default_factory=list)
+    # table area as fractions of the screenshot (x, y, w, h): automatic reading only looks there
+    table_area: tuple[float, float, float, float] | None = None
+
+    def set_table_area(self, area: tuple[float, float, float, float] | None) -> None:
+        if area is not None:
+            x, y, w, h = (float(v) for v in area)
+            if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1.0001 - x and 0 < h <= 1.0001 - y):
+                raise ValueError("Area del tavolo non valida")
+            area = (x, y, w, h)
+        self.table_area = area
+
+    def table_area_pixels(self, img_w: int, img_h: int) -> tuple[int, int, int, int] | None:
+        """Table area in pixels of an image of the given size (any resolution)."""
+        if self.table_area is None:
+            return None
+        x, y, w, h = self.table_area
+        px, py = int(round(x * img_w)), int(round(y * img_h))
+        return px, py, max(1, min(int(round(w * img_w)), img_w - px)), max(1, min(int(round(h * img_h)), img_h - py))
+
+    def slot_pixels(self, img_w: int, img_h: int) -> dict[str, tuple[int, int, int, int]]:
+        return {s.name: s.to_pixels(img_w, img_h) for s in self.slots}
 
     def set_slot(self, slot: Slot) -> None:
         slot.validate()
@@ -86,6 +107,8 @@ class CalibrationProfile:
         p = cls(name=d["name"], template_set=d.get("template_set", "default"),
                 threshold=float(d.get("threshold", 0.80)), monitor=int(d.get("monitor", 1)),
                 region=d.get("region"))
+        if d.get("table_area"):
+            p.set_table_area(tuple(d["table_area"]))
         for s in d.get("slots", []):
             p.set_slot(Slot(**s))
         return p

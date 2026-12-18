@@ -52,7 +52,7 @@ python main.py
 ## Test
 
 ```bash
-python -m pytest -q                 # suite completa (215 test)
+python -m pytest -q                 # suite completa (237 test)
 python -m pytest -q -m "not slow"   # salta le verifiche esaustive (~20 s in meno)
 ```
 
@@ -102,12 +102,29 @@ pyinstaller EFFE.spec --noconfirm --clean     # → dist/EFFE.exe
 
 ### Lettura automatica delle carte (pagina Tavolo)
 
-Non serve calibrare: EFFE cerca le facce chiare e rettangolari delle carte, legge l'indice
-(valore + seme nell'angolo) confrontandolo con un archivio di glifi disegnati con i font di sistema e
-con forme di semi, e usa il colore per distinguere i semi (supporta anche i mazzi a 4 colori). Il
-board è la riga di 3–5 carte più vicina al centro, la tua mano la coppia più in basso. Le correzioni
-manuali vengono salvate in `%APPDATA%\EFFE\glyphs`. Se la lettura automatica non trova la tua mano e
-hai un profilo calibrato nella pagina Vision, EFFE usa quello.
+Non serve calibrare. EFFE lavora sempre sullo screenshot alla risoluzione originale: cerca i simboli
+scuri dentro le zone chiare (gli indici valore + seme negli angoli delle carte, anche quando le carte
+sono sovrapposte, inclinate o coperte in parte), li confronta con un archivio di glifi disegnati con i
+font di sistema e con forme di semi, e usa il colore per distinguere i semi (supporta i mazzi a 4
+colori). I semi piccoli vengono confrontati anche in scala di grigi e verificati col seme grande al
+centro della carta. Il board è la riga di 3–5 carte più vicina al centro, la tua mano la coppia più
+in basso. Con più monitor SCANSIONA li legge tutti e usa quello con il tavolo.
+
+* Vengono inserite **solo le carte lette con sicurezza**; quelle incerte sono segnalate ("5s?") con
+  le alternative, mai inventate. Carte lette due volte o un board di 1–2 carte vengono scartati.
+* Se trova solo il board lo inserisce comunque e dice cosa manca; con la stessa mano un board letto
+  più corto non cancella turn e river già presenti.
+* Le carte che hai inserito **a mano** non vengono sostituite senza conferma.
+* **Dettagli lettura** mostra lo screenshot con i riquadri (verde = sicura, arancio = incerta,
+  rosso = valore senza seme, azzurro = area del tavolo), le confidenze di valore e seme, i passaggi
+  (zone chiare, simboli, coppie) e il motivo di ogni errore. Le ultime 10 scansioni (screenshot,
+  overlay e rapporto JSON) restano solo sul PC in `%APPDATA%\EFFE\debug`.
+* Le correzioni manuali vengono salvate in `%APPDATA%\EFFE\glyphs` e rendono più precisa la lettura
+  successiva.
+* **Calibrazione (pagina Vision)**: *Seleziona area tavolo* limita la lettura al tavolo; *Lettura
+  automatica* mostra i risultati sull'immagine; *Crea slot dalle carte trovate* salva le posizioni
+  delle carte nel profilo. SCANSIONA usa il profilo scelto (area e slot sono relativi, quindi
+  valgono a qualunque risoluzione). Se serve, resta disponibile il vecchio riconoscimento a template.
 
 ### Nota sulla Computer Vision (calibrazione manuale)
 
@@ -157,9 +174,11 @@ print(r.method_label(), r.hero.equity)
 * L'enumerazione esatta preflop testa-a-testa (1,7 milioni di board) richiede ~3 s con il valutatore
   vettoriale NumPy; in modalità *Auto* si usa Monte Carlo (100.000 simulazioni ≈ 1,5 s); *Esatto* resta disponibile manualmente.
 * I range preimpostati per posizione sono indicativi (non output di solver) e modificabili.
-* La lettura automatica è stata verificata su tavoli generati con diversi font, dimensioni e mazzi a
-  4 colori, non sui client reali: carte molto inclinate, coperte o con indici disegnati in modo
-  insolito possono richiedere una correzione manuale (che viene poi ricordata).
+* La lettura automatica è stata verificata su tavoli generati che imitano un client (carte a
+  ventaglio, targhetta che copre le carte, chat, pulsanti; font, dimensioni e mazzi a 4 colori
+  diversi), non sui client reali. Non legge il seme quando è coperto (indici col seme solo in basso),
+  è meno affidabile con indici sotto i ~12 px e con i "10" ruotati e sovrapposti: in questi casi la
+  carta viene segnalata come incerta o mancante, e si corregge a mano.
 * Il consiglio è aritmetica di poker (equity contro range realistici, pot odds, outs, classifica
   preflop), non l'output di un solver: non conosce posizione, stack e tendenze degli avversari.
 * La finestra è senza bordi nativi: lo snap di Windows funziona trascinando dalla barra del titolo,

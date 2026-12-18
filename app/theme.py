@@ -149,6 +149,7 @@ QLabel[role="big"] {{ font-family: "{disp}"; font-size: 26pt; font-weight: 900; 
 QLabel[role="value"] {{ font-family: "{disp}"; font-size: 13pt; font-weight: 800; }}
 QLabel[role="danger"] {{ color: {p.danger}; font-weight: 700; }}
 QLabel[role="success"] {{ color: {p.success}; font-weight: 800; }}
+QLabel[role="warning"] {{ color: {p.warning}; font-weight: 800; }}
 QFrame#Card {{ background: {glass}; border-radius: 18px; border: 2px solid {p.outline};
     border-bottom: 5px solid {p.outline}; }}
 QFrame#Panel {{ background: transparent; border: none; }}

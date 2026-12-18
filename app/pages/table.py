@@ -21,7 +21,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QLinearGradient, QPainter, QPen, QRadialGradient, QShortcut
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QSizePolicy, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from analytics.table_tracker import TableTracker
@@ -41,45 +41,102 @@ STREET_INDEX = {0: 0, 3: 1, 4: 2, 5: 3}
 
 
 # ---------------------------------------------------------------- background work
-def scan_image(img: np.ndarray, data_dir, profile_name: str | None = None) -> dict:
-    """Read the cards on ``img`` (runs in a worker thread)."""
-    from vision.auto_detect import read_table, user_glyph_dir
+def _load_profile(data_dir, profile_name: str | None):
+    if not profile_name:
+        return None
+    try:
+        from vision.calibration import CalibrationProfile, safe_name
+
+        path = data_dir / "profiles" / f"{safe_name(profile_name)}.json"
+        return CalibrationProfile.load(path) if path.exists() else None
+    except Exception:
+        return None
+
+
+def _read_score(read) -> tuple:
+    return (len(read.hole) == 2, len(read.hole) + len(read.board), -len(read.uncertain))
+
+
+def _profile_read(img: np.ndarray, prof, data_dir):
+    """Old template-based reading of a calibrated Vision profile (fallback)."""
+    from vision.auto_detect import FoundCard, TableRead
+    from vision.card_detector import CardDetector, TemplateSet, bundled_templates_dir
+
+    ts_dir = (bundled_templates_dir() / "default" if prof.template_set == "default"
+              else data_dir / "templates" / prof.template_set)
+    ts = TemplateSet(prof.template_set, ts_dir)
+    if not prof.slots or not ts.templates:
+        return None
+    dets = {d.slot: d for d in CardDetector(ts).detect(img, prof)}
+    H, W = img.shape[:2]
+
+    def fc(name):
+        d = dets.get(name)
+        if d is None or d.card is None:
+            return None
+        x, y, w, h = prof.slot(name).to_pixels(W, H)
+        return FoundCard(d.card, x, y, max(8, h // 4), 1.0, 1.0, 1.0, 1.0, note="")
+
+    read = TableRead(by_profile=True)
+    read.hole = [c for c in (fc("hole1"), fc("hole2")) if c is not None]
+    for n in ("flop1", "flop2", "flop3", "turn", "river"):
+        c = fc(n)
+        if c is None:
+            break
+        read.board.append(c)
+    return read
+
+
+def scan_image(img, data_dir, profile_name: str | None = None, debug: bool = True) -> dict:
+    """Read the cards (runs in a worker thread).
+
+    ``img`` is one BGR screenshot or a list of ``(monitor, image)`` captures:
+    every image is read at its original resolution and the one with the most
+    cards wins.  A Vision profile, when chosen, gives the table area and the
+    card slots, converted to the pixels of each image.
+    """
+    from vision.auto_detect import draw_overlay, read_table, save_debug, user_glyph_dir
     from vision.glyphs import default_bank
 
     t0 = time.perf_counter()
+    shots = img if isinstance(img, list) else [(None, img)]
     bank = default_bank(user_glyph_dir(data_dir))
-    read = read_table(img, bank)
-    out = {"read": read, "hole": read.hole_cards, "board": read.board_cards, "source": "auto",
-           "elapsed": 0.0, "shape": img.shape}
-    if len(read.hole) < 2 and profile_name:
-        # fall back to a calibrated profile from the Vision tab, if there is one
+    prof = _load_profile(data_dir, profile_name)
+    best = None
+    for monitor, im in shots:
+        H, W = im.shape[:2]
+        use_prof = prof is not None and (monitor is None or monitor == prof.monitor or len(shots) == 1)
+        roi = prof.table_area_pixels(W, H) if use_prof else None
+        slots = prof.slot_pixels(W, H) if use_prof and prof.slots else None
+        read = read_table(im, bank, roi=roi, slots=slots)
+        if slots and len(read.hole) < 2:
+            auto = read_table(im, bank, roi=roi)       # slots did not fit: layout heuristics
+            if _read_score(auto) > _read_score(read):
+                read = auto
+        source = "profile" if read.by_profile else "auto"
+        if use_prof and len(read.hole) < 2:
+            try:
+                old = _profile_read(im, prof, data_dir)
+            except Exception:
+                old = None
+            if old is not None and len(old.hole) == 2:
+                old.report = read.report
+                old.uncertain = read.uncertain
+                read, source = old, "templates"
+        cand = {"read": read, "monitor": monitor, "image": im, "source": source}
+        if best is None or _read_score(read) > _read_score(best["read"]):
+            best = cand
+        if len(read.hole) == 2 and read.board:
+            break
+    read = best["read"]
+    out = {"read": read, "hole": read.hole_cards, "board": read.board_cards, "source": best["source"],
+           "monitor": best["monitor"], "monitors": [m for m, _ in shots], "shape": best["image"].shape,
+           "overlay": draw_overlay(best["image"], read), "debug": None, "elapsed": 0.0}
+    if debug:
         try:
-            from vision.calibration import CalibrationProfile
-            from vision.card_detector import CardDetector, TemplateSet, bundled_templates_dir
-            from vision.calibration import safe_name
-
-            path = data_dir / "profiles" / f"{safe_name(profile_name)}.json"
-            if path.exists():
-                prof = CalibrationProfile.load(path)
-                ts_dir = (bundled_templates_dir() / "default" if prof.template_set == "default"
-                          else data_dir / "templates" / prof.template_set)
-                ts = TemplateSet(prof.template_set, ts_dir)
-                if prof.slots and ts.templates:
-                    dets = {d.slot: d for d in CardDetector(ts).detect(img, prof)}
-                    hole = [dets[n].card for n in ("hole1", "hole2") if n in dets and dets[n].card is not None]
-                    board = []
-                    for n in ("flop1", "flop2", "flop3", "turn", "river"):
-                        d = dets.get(n)
-                        if d is None or d.card is None:
-                            break
-                        board.append(d.card)
-                    if len(hole) == 2:
-                        out.update(hole=hole, board=board if len(board) in (0, 3, 4, 5) else board[:3],
-                                   source="profile", read=None)
+            out["debug"] = str(save_debug(data_dir / "debug", best["image"], read))
         except Exception:
             pass
-    if len(out["board"]) not in (0, 3, 4, 5):
-        out["board"] = out["board"][:3] if len(out["board"]) > 3 else []
     out["elapsed"] = time.perf_counter() - t0
     return out
 
@@ -200,6 +257,8 @@ class TablePage(ScrollPage):
         self.scan_runner = TaskRunner(self)
         self.advice: Advice | None = None
         self._found: dict[str, object] = {}
+        self._manual: set[str] = set()          # slots the user filled by hand
+        self.last_scan: dict | None = None
         self._pending = False
         self._street_eq: list[float | None] = [None] * 4
         self.last_scan_shape = None
@@ -260,6 +319,14 @@ class TablePage(ScrollPage):
         self.status = label("Premi SCANSIONA, oppure Stamp/Win+Shift+S con «Auto» attivo", "muted", wrap=True)
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.add(self.status)
+        self.details_btn = QPushButton("Dettagli lettura")
+        self.details_btn.setFlat(True)
+        self.details_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.details_btn.setToolTip("Screenshot con le carte trovate, punteggi e motivo di eventuali errori")
+        self.details_btn.setStyleSheet("QPushButton { color: #7fd0ff; text-decoration: underline; border: 0; }")
+        self.details_btn.clicked.connect(self.show_scan_details)
+        self.details_btn.setVisible(False)
+        self.add(row(None, self.details_btn, None))
 
         # action
         self.banner = ActionBanner()
@@ -444,6 +511,7 @@ class TablePage(ScrollPage):
         self.tracker.new_hand()
         self._street_eq = [None] * 4
         self._found.clear()
+        self._manual.clear()
         self.ctx.hand.clear()
         self._reset_inputs()
         self._update_badge()
@@ -479,6 +547,10 @@ class TablePage(ScrollPage):
             except Exception:
                 pass
         self._found.pop(key, None)
+        if card is None:
+            self._manual.discard(key)
+        else:
+            self._manual.add(key)
         if kind == "hole":
             self.ctx.hand.set_hole(i, card)
         else:
@@ -494,16 +566,19 @@ class TablePage(ScrollPage):
 
     def _grab(self, win) -> None:
         try:
-            from vision.capture import grab_screen
+            from vision.capture import grab_screen, list_monitors
 
-            img = grab_screen(int(self.ctx.get("scan_monitor", 1)))
+            n = max(1, len(list_monitors()) - 1)       # index 0 = all monitors together
+            pref = int(self.ctx.get("scan_monitor", 1))
+            order = [pref] + [m for m in range(1, n + 1) if m != pref] if 1 <= pref <= n else list(range(1, n + 1))
+            shots = [(m, grab_screen(m)) for m in order]
         except Exception as exc:
             win.show()
             self._set_status(f"Cattura non riuscita: {exc}", "danger")
             return
         win.show()
         win.raise_()
-        self.process_image(img)
+        self.process_image(shots)
 
     def paste_clipboard(self) -> None:
         cb = QGuiApplication.clipboard()
@@ -521,45 +596,90 @@ class TablePage(ScrollPage):
         if md is not None and md.hasImage():
             QTimer.singleShot(120, self.paste_clipboard)
 
-    def process_image(self, img: np.ndarray) -> None:
-        self.last_scan_shape = img.shape
+    def process_image(self, img) -> None:
+        """Read one image, or a list of ``(monitor, image)`` screen captures."""
+        self.last_scan_shape = img[0][1].shape if isinstance(img, list) else img.shape
         self._set_status("Leggo le carte…")
         self.ring.set_busy(True)
         if not self.scan_runner.start(scan_image, pass_hooks=False, img=img, data_dir=self.ctx.data_dir,
                                       profile_name=self.ctx.get("vision_profile", "")):
             self.ring.set_busy(False)
 
+    def _ask_overwrite(self, plan) -> bool:
+        """Ask before replacing cards typed by hand (tests replace this method)."""
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(QMessageBox.Icon.Question, "Carte inserite a mano",
+                          "La lettura è diversa da carte che hai inserito a mano:\n\n"
+                          + plan.conflict_text() + "\n\nSostituirle con quelle lette?",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box.exec() == QMessageBox.StandardButton.Yes
+
     def _scan_done(self, out: dict) -> None:
+        from vision.scan_merge import merge_scan
+
         self.ring.set_busy(self.runner.running)
-        hole, board = out["hole"], out["board"]
-        read = out.get("read")
-        if len(hole) < 2:
-            msg = "Non trovo le tue carte"
-            if read is not None and read.board:
-                msg += " (board letto)"
-            self._set_status(msg + ": inquadra il tavolo e riprova, o sceglile a mano", "danger")
+        self.last_scan = out
+        self.details_btn.setVisible(True)
+        read = out["read"]
+        if out.get("monitor") and len(read.hole) == 2:
+            self.ctx.set("scan_monitor", out["monitor"])
+        h = self.ctx.hand
+        prev_board = len(h.board_cards())
+        plan = merge_scan(h.hole, h.board, self._manual, read)
+        confirm = True
+        if plan.conflicts:
+            confirm = self._ask_overwrite(plan)
+        hole, board = plan.apply(confirm)
+        if plan.changed or not confirm:
+            if plan.new_hand and confirm:
+                self._manual.clear()
+            self._manual -= set(plan.found)
+            if confirm:
+                self._manual -= {k for k, _o, _n in plan.conflicts}
+            h.set_all(hole, board)
+        if plan.new_hand and confirm:
+            self._found = {}
+        self._found.update(plan.found)
+
+        got = [c for c in hole if c is not None], [c for c in board if c is not None]
+        n_read = len(plan.found)
+        extra = plan.describe()
+        if not read.hole and not read.board:
+            reason = read.report.problems[0] if read.report.problems else "nessuna carta trovata"
+            self._set_status(f"Nessuna carta letta: {reason}." + (f" {extra}" if plan.uncertain else "")
+                             + " Tocca «Dettagli lettura» per vedere cosa ho trovato.", "danger")
             self.toast("Carte non trovate", "red")
-            if read is not None and read.board and len(read.board) in (3, 4, 5) and self.ctx.hand.hole_cards():
-                self.ctx.hand.set_all(self.ctx.hand.hole, read.board_cards)
             return
-        self._found = {}
-        if read is not None:
-            for i, f in enumerate(read.hole):
-                self._found[f"hole{i}"] = f
-            for i, f in enumerate(read.board):
-                self._found[f"board{i}"] = f
-        prev_board = len(self.ctx.hand.board_cards())
-        prev_hole = set(self.ctx.hand.hole_cards())
-        self.ctx.hand.set_all(hole, board)
-        src = "profilo calibrato" if out["source"] == "profile" else "lettura automatica"
-        conf = ""
-        if read is not None and read.min_confidence < 0.6:
-            conf = " · controlla le carte"
-        self._set_status(f"✓ {len(hole) + len(board)} carte ({src}, {out['elapsed']:.2f} s){conf}", "success")
-        if set(hole) != prev_hole:
+        head = []
+        if len(got[0]) == 2:
+            head.append("Mano " + cards_str(got[0]))
+        if got[1]:
+            head.append("Board " + cards_str(got[1]))
+        src = {"profile": "profilo", "templates": "modelli calibrati"}.get(out["source"], "auto")
+        mon = f", monitor {out['monitor']}" if out.get("monitor") and len(out.get("monitors", [])) > 1 else ""
+        text = f"✓ {n_read} carte lette ({src}{mon}, {out['elapsed']:.2f} s) · " + " · ".join(head)
+        if not confirm:
+            text += " · tenute le tue carte inserite a mano"
+        if extra:
+            text += " · " + extra
+        complete = len(got[0]) == 2 and not plan.uncertain and not plan.rejected
+        self._set_status(text, "success" if complete else "warning")
+        if len(got[0]) < 2:
+            self.toast("Carte personali mancanti", "gold")
+        elif plan.new_hand:
             self.toast("Nuova mano!", "green")
-        elif len(board) > prev_board:
-            self.toast({3: "Flop!", 4: "Turn!", 5: "River!"}.get(len(board), "Board"), "gold")
+        elif len(got[1]) > prev_board:
+            self.toast({3: "Flop!", 4: "Turn!", 5: "River!"}.get(len(got[1]), "Board"), "gold")
+
+    def show_scan_details(self) -> None:
+        out = getattr(self, "last_scan", None)
+        if out is None:
+            return
+        from app.components.scan_details import ScanDetailsDialog
+
+        ScanDetailsDialog(out, self).exec()
 
     # drag & drop images
     def dragEnterEvent(self, e) -> None:  # noqa: N802
