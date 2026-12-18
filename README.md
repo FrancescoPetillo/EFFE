@@ -52,7 +52,7 @@ python main.py
 ## Test
 
 ```bash
-python -m pytest -q                 # suite completa (237 test)
+python -m pytest -q                 # suite completa (239 test)
 python -m pytest -q -m "not slow"   # salta le verifiche esaustive (~20 s in meno)
 ```
 
@@ -176,9 +176,10 @@ print(r.method_label(), r.hero.equity)
 * I range preimpostati per posizione sono indicativi (non output di solver) e modificabili.
 * La lettura automatica è stata verificata su tavoli generati che imitano un client (carte a
   ventaglio, targhetta che copre le carte, chat, pulsanti; font, dimensioni e mazzi a 4 colori
-  diversi), non sui client reali. Non legge il seme quando è coperto (indici col seme solo in basso),
-  è meno affidabile con indici sotto i ~12 px e con i "10" ruotati e sovrapposti: in questi casi la
-  carta viene segnalata come incerta o mancante, e si corregge a mano.
+  diversi, su Linux e Windows), non sui client reali. Non legge il seme quando è coperto (indici col
+  seme solo in basso); con finestre piccole i semi dell'indice sotto i ~12 px, soprattutto su carte
+  inclinate, distinguono male picche e fiori. In questi casi la carta viene segnalata come incerta o
+  mancante, mai inventata, e si corregge a mano.
 * Il consiglio è aritmetica di poker (equity contro range realistici, pot odds, outs, classifica
   preflop), non l'output di un solver: non conosce posizione, stack e tendenze degli avversari.
 * La finestra è senza bordi nativi: lo snap di Windows funziona trascinando dalla barra del titolo,

@@ -49,6 +49,7 @@ from .glyphs import RANK_TO_CODE, GlyphBank, default_bank
 MIN_GLYPH_H = 7               # px
 REJECT_SCORE = 0.30           # below this a glyph is not a rank/suit at all
 ROTATIONS = (-9.0, 9.0, -16.0, 16.0)
+SUIT_ROTATIONS = (-5.0, 5.0, -9.0, 9.0)   # fanned hole cards are usually tilted 4-10 degrees
 LIGHT_PASSES = ((75, 150), (90, 118))   # (max saturation, min value) of card faces
 
 
@@ -58,7 +59,10 @@ def is_certain(score: float, margin: float, min_margin: float = 0.06) -> bool:
 
 
 UNCERTAIN_MIN_SUIT = 0.55   # below this an unsure pair is noise, not a card to ask about
-RANK_MIN_MARGIN = 0.10   # a half-hidden "10" can look like "J" by a smaller gap (measured on test tables)
+RANK_MIN_MARGIN = 0.10
+SMALL_SUIT_CERTAIN_H = 12   # suit symbols under 12 px: spade/club differ by a few pixels
+SMALL_SUIT_MARGIN = 0.12
+PIP_AGREE_MARGIN = 0.15   # a half-hidden "10" can look like "J" by a smaller gap (measured on test tables)
 
 
 @dataclass
@@ -120,8 +124,9 @@ class FoundCard:
 
     @property
     def certain(self) -> bool:
+        small = self.suit_glyph is not None and self.suit_glyph.h < SMALL_SUIT_CERTAIN_H
         return (not self.note and is_certain(self.rank_score, self.rank_margin, RANK_MIN_MARGIN)
-                and is_certain(self.suit_score, self.suit_margin))
+                and is_certain(self.suit_score, self.suit_margin, SMALL_SUIT_MARGIN if small else 0.06))
 
     @property
     def card_h(self) -> int:
@@ -485,6 +490,34 @@ def _rotated_ink(ink: np.ndarray, angle: float) -> np.ndarray:
     return cv2.warpAffine(ink, M, (w, h))
 
 
+LOBE_MIN_H = 13
+LOBE_MARGIN = 0.12
+
+
+def upper_concavities(mask: np.ndarray) -> int:
+    """Deep concavities of the outline in the upper 55 % of a symbol."""
+    m = np.pad((mask > 0).astype(np.uint8), 2)
+    cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not cs:
+        return 0
+    c = max(cs, key=cv2.contourArea)
+    hull = cv2.convexHull(c, returnPoints=False)
+    if hull is None or len(hull) < 4:
+        return 0
+    try:
+        d = cv2.convexityDefects(c, hull)
+    except cv2.error:
+        return 0
+    if d is None:
+        return 0
+    _x, y, _w, h = cv2.boundingRect(c)
+    n = 0
+    for _s, _e, fi, dist in d.reshape(-1, 4):
+        if c[fi][0][1] - y < 0.55 * h and dist / 256.0 / h > 0.06:
+            n += 1
+    return n
+
+
 def match_suit(s: Glyph, bank: GlyphBank):
     """Suit of glyph ``s`` among the shapes allowed by its colour.
 
@@ -496,19 +529,28 @@ def match_suit(s: Glyph, bank: GlyphBank):
 
     allowed = _SUIT_FOR_COLOR.get(s.color)
     shape: dict[str, float] = bank.label_scores(s.mask, allowed)
-    for a in ROTATIONS[:2]:
+    for a in SUIT_ROTATIONS:
         for lab, sc in bank.label_scores(_rotated(s.mask, a), allowed).items():
             shape[lab] = max(shape.get(lab, -9.0), sc)
     combined = dict(shape)
     if s.h < SMALL_SUIT_H and s.ink is not None:
         grey = bank.small_suit_scores(s.ink, allowed)
-        for a in ROTATIONS[:2]:
+        for a in SUIT_ROTATIONS:
             for lab, sc in bank.small_suit_scores(_rotated_ink(s.ink, a), allowed).items():
                 grey[lab] = max(grey.get(lab, -9.0), sc)
         combined = {lab: (shape.get(lab, 0.0) + grey.get(lab, 0.0)) / 2 for lab in set(shape) | set(grey)}
     if not combined:
         return None
     ranked = sorted(combined.items(), key=lambda kv: kv[1], reverse=True)
+    if len(ranked) > 1 and s.h >= LOBE_MIN_H and ranked[0][1] - ranked[1][1] < LOBE_MARGIN:
+        # spade/club and heart/diamond look alike when tilted or blurred; the number of
+        # concavities in the upper part does not change with a small tilt (club 2, spade
+        # 0-1; heart 1, diamond 0).  It only confirms the shape match, never overrides it.
+        n = upper_concavities(s.mask)
+        expect = {"s:c": n >= 2, "s:s": n <= 1, "s:h": n == 1, "s:d": n == 0}
+        top, nxt = ranked[0][0], ranked[1][0]
+        if expect.get(top) and not expect.get(nxt):
+            return Match(top, ranked[0][1], ranked[0][1] - LOBE_MARGIN)
     second = ranked[1][1] if len(ranked) > 1 else -1.0
     if len(ranked) == 1:   # colour leaves a single suit (4-colour deck): margin from the shape itself
         second = min(ranked[0][1] - 0.2, 0.3)
@@ -538,12 +580,20 @@ def confirm_with_pip(card: FoundCard, glyphs: list[Glyph], used: set[int], bank:
             best = (d, g)
     if best is None:
         return
-    pm = _best_match(best[1].mask, bank, allowed=_SUIT_FOR_COLOR.get(s.color))
+    pm = match_suit(best[1], bank)
     if pm is None or not is_certain(pm.score, pm.score - pm.second):
         return
     if pm.label == s.label:
+        # two independent symbols of the card agree: as sure as a clear single read
         card.suit_score = max(card.suit_score, pm.score)
-        card.suit_margin = max(card.suit_margin, pm.score - pm.second)
+        card.suit_margin = max(card.suit_margin, pm.score - pm.second, PIP_AGREE_MARGIN)
+    elif (s.h < SMALL_SUIT_CERTAIN_H and best[1].h >= LOBE_MIN_H
+          and is_certain(pm.score, pm.score - pm.second, LOBE_MARGIN)
+          and pm.label in _SUIT_FOR_COLOR.get(s.color, ())):
+        # an index suit of a few pixels is less reliable than the card's large pip
+        card.card = (card.card & ~3) | SUITS.index(pm.label[2:])
+        card.suit_score, card.suit_margin = pm.score, pm.score - pm.second
+        card.note = ""
     elif card.suit_margin < 0.15 or pm.score - pm.second >= 0.10:
         card.note = f"seme incerto: indice {s.label[2:]}, centro {pm.label[2:]}"
 
