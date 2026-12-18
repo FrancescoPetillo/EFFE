@@ -226,6 +226,7 @@ class ThemeManager:
     """Holds the active palette and applies it to the application."""
 
     _current: Palette = DARK
+    _scope = None
 
     @classmethod
     def current(cls) -> Palette:
@@ -245,9 +246,13 @@ class ThemeManager:
         return DARK
 
     @classmethod
-    def apply(cls, app: QApplication, mode: str) -> Palette:
+    def apply(cls, app: QApplication, mode: str, scope=None) -> Palette:
+        """Apply the palette.  With ``scope`` (a widget) the style sheet and palette are limited to that
+        window and stay limited on later calls, so other windows keep their own look."""
         p = cls.resolve(mode)
         cls._current = p
+        if scope is not None:
+            cls._scope = scope
         app.setStyle("Fusion")
         font = QFont(font_family())
         font.setPointSizeF(10)
@@ -262,9 +267,17 @@ class ThemeManager:
         pal.setColor(QPalette.ColorRole.Highlight, QColor(p.accent))
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor(p.accent_text))
         pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(p.text2))
-        app.setPalette(pal)
-        app.setStyleSheet(build_qss(p))
+        if cls._scope is not None:
+            cls._scope.setPalette(pal)
+            cls._scope.setStyleSheet(build_qss(p))
+        else:
+            app.setPalette(pal)
+            app.setStyleSheet(build_qss(p))
         return p
+
+    @classmethod
+    def release_scope(cls) -> None:
+        cls._scope = None
 
 
 _icon_cache: dict[tuple[str, str, int], QIcon] = {}

@@ -16,9 +16,10 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from app import __version__
-    from app.state import AppContext
-    from app.theme import ThemeManager, resource_root
-    from app.window import MainWindow
+    from app.studio.context import StudioContext
+    from app.studio.theme import font as studio_font
+    from app.studio.window import StudioWindow
+    from app.theme import resource_root
 
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QLocale.setDefault(QLocale(QLocale.Language.Italian, QLocale.Country.Italy))
@@ -36,12 +37,13 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             pass
 
-    ctx = AppContext()
-    ThemeManager.apply(app, ctx.get("theme", "dark"))
-    win = MainWindow(ctx)
+    app.setStyle("Fusion")
+    app.setFont(studio_font(10))
+    ctx = StudioContext()
+    win = StudioWindow(ctx)          # the classic compact tools stay available from its "Strumenti" menu
     win.show()
     code = app.exec()
-    ctx.db.close()
+    ctx.close()
     return code
 
 

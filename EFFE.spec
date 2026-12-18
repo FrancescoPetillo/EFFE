@@ -4,6 +4,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 datas = [
     ("assets/icons", "assets/icons"),
+    ("assets/data", "assets/data"),
     ("vision/templates/default", "vision/templates/default"),
 ]
 
